@@ -29,7 +29,7 @@ Answer: "Saeubern (Empfohlen): Bericht der Defekte, Vorschau, dann eine saubere 
 ## Prior Art
 
 - Registry `xml-cleaner` (`docs/features/rekordbox.toml`): PC test 2026-11-28/29, loader bugs fixed in PR #120 (live 409, upload parsed first, backup of the old file, 5 min UI timeout). Cleaning never existed.
-- `app/services.py` `XMLProcessor.process`: old cleaner, no caller. Rewrote titles (dropped "(Original Mix)"), tagged blank artists `!!SERVICE!!`, built Artist/Label folders. Not reused.
+- `XMLProcessor.process` in `app/services.py` (removed since): old cleaner, no caller. Rewrote titles (dropped "(Original Mix)"), tagged blank artists `!!SERVICE!!`, built Artist/Label folders. Not reused.
 - `app/duplicate_scan.py` + `app/audio_fingerprint.py`: audio match with per-file cache, cancel, `exact` / `encode` / `partial`. Reused for "same audio".
 - `app/xml_generator.py` `location_for_path`, `is_streaming_path`: path quoting + streaming URIs. Reused.
 - `app/quality_audit/` = package with own `APIRouter`. Layout reused.

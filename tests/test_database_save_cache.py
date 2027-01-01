@@ -15,6 +15,7 @@ import itertools
 import os
 import threading
 import time
+import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -557,3 +558,209 @@ class TestCoalescedSave:
         assert xml.flush() is True
         assert not xml.pending_save
         assert 'TrackID="late"' in xml._xml_path.read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Parts of the file the app does not know
+# ---------------------------------------------------------------------------
+
+_LOC = "file://localhost/C:/M/{}.mp3"
+_FOREIGN_XML = f"""<?xml version="1.0" encoding="UTF-8"?>
+<DJ_PLAYLISTS Version="1.0.0">
+  <COLLECTION Entries="3" Origin="club">
+    <TRACK TrackID="1" Name="One" Rating="51" Location="{_LOC.format("one")}" Colour="0xff0000">
+      <HEAD/>
+      <TEMPO Inizio="0.1" Bpm="128.00" Metro="4/4" Battito="1"/>
+      <NOTE n="1">first <B>bold</B> rest</NOTE>
+      <TEMPO Inizio="9.1" Bpm="129.00" Metro="4/4" Battito="1"/>
+      <NOTE n="1">first <B>bold</B> rest</NOTE>behind
+      <POSITION_MARK Name="In" Type="0" Start="1.000" Num="-1"/>
+      <DEEP><A x="1"><A x="2"/></A></DEEP>
+    </TRACK>
+    <TRACK TrackID="2" Name="Two" Location="{_LOC.format("two")}" Colour="0x123456"/>
+    <TRACK TrackID="3" Name="Three" Location="{_LOC.format("three")}"/>
+  </COLLECTION>
+  <PLAYLISTS Origin="club">
+    <NODE Type="0" Name="ROOT" Count="4">
+      <NODE Name="Ids" Type="1" KeyType="0" Entries="6">
+        <TRACK Key="90"/><TRACK Key="1" Played="yes"/><TRACK Key="91" Why="gone"/>
+        <TRACK Key="2"/><TRACK Key="1" Played="no"/><TRACK Key="92"/>
+      </NODE>
+      <NODE Name="Paths" Type="1" KeyType="1" Entries="3">
+        <TRACK Key="{_LOC.format("two")}"/><TRACK Key="{_LOC.format("lost")}"/>
+        <TRACK Key="{_LOC.format("one")}"/>
+      </NODE>
+      <NODE Name="Gone" Type="1" KeyType="0" Entries="2"><TRACK Key="93"/><TRACK Key="94"/></NODE>
+      <NODE Name="Rule" Type="4" Entries="1">
+        <SmartList LogicalOperator="any" Id="77">
+          <CONDITION Field="1" Operator="1" ValueLeft="Two" ValueRight="" Hint="a"/>
+          <CONDITION Field="1" Operator="1" ValueLeft="None" ValueRight="" ValueUnit="0" Hint="b"/>
+        </SmartList>
+        <TRACK Key="2" Seen="1"/>
+      </NODE>
+    </NODE>
+  </PLAYLISTS>
+</DJ_PLAYLISTS>
+"""
+
+
+def _tree(node: ET.Element) -> tuple[Any, ...]:
+    """``node`` as a value two files can be compared by; line breaks for the eye do not count."""
+    return (
+        node.tag,
+        dict(node.attrib),
+        (node.text or "").strip(),
+        (node.tail or "").strip(),
+        [_tree(child) for child in node],
+    )
+
+
+@pytest.fixture
+def foreign(tmp_path: Path) -> RekordboxXMLDB:
+    path = tmp_path / "foreign.xml"
+    path.write_text(_FOREIGN_XML, encoding="utf-8")
+    db = RekordboxXMLDB()
+    assert db.load_xml(str(path))
+    return db
+
+
+def _root(db: RekordboxXMLDB) -> ET.Element:
+    assert db.save_xml()
+    return ET.parse(db._xml_path).getroot()
+
+
+def _node_id(db: RekordboxXMLDB, name: str) -> str:
+    [pid] = [p["ID"] for p in db.playlists if p["Name"] == name]
+    return pid
+
+
+def _entries(root: ET.Element, name: str) -> list[str]:
+    [node] = root.findall(f".//NODE[@Name='{name}']")
+    keys = [t.attrib["Key"] for t in node.iterfind("TRACK")]
+    assert node.get("Entries") == str(len(keys))
+    return keys
+
+
+class TestForeignParts:
+    def test_a_save_without_a_change_keeps_the_whole_tree(self, foreign) -> None:
+        root = _root(foreign)
+        first = foreign._xml_path.read_bytes()
+
+        assert _tree(root) == _tree(ET.fromstring(_FOREIGN_XML))
+        assert foreign.save_xml() and foreign._xml_path.read_bytes() == first
+        again = RekordboxXMLDB()
+        assert again.load_xml(str(foreign._xml_path)) and again.save_xml()
+        assert foreign._xml_path.read_bytes() == first
+
+    def test_one_new_rating_changes_only_that_rating(self, foreign) -> None:
+        foreign.tracks["1"]["Rating"] = 204
+        wanted = ET.fromstring(_FOREIGN_XML)
+        wanted.find("COLLECTION/TRACK").set("Rating", "204")
+
+        assert _tree(_root(foreign)) == _tree(wanted)
+
+    def test_the_app_shows_only_entries_with_a_track(self, foreign) -> None:
+        shown = {
+            p["Name"]: [t["id"] for t in foreign.get_playlist_tracks(p["ID"])]
+            for p in foreign.playlists
+        }
+
+        assert shown == {"Ids": ["1", "2", "1"], "Paths": ["2", "1"], "Gone": [], "Rule": ["2"]}
+        assert [p.get("Count") for p in foreign.playlists] == [3, 2, 0, None]
+        told = str(foreign.get_playlist_tree())
+        assert not any(word in told for word in ("Hint", "Played", "lost", "'90'"))
+
+    def test_an_entry_without_a_track_follows_the_nearest_one_still_there(self, foreign) -> None:
+        pid = _node_id(foreign, "Ids")  # 90 1a 91 2 1b 92
+        assert foreign.remove_track_from_playlist(pid, "2")
+        assert _entries(_root(foreign), "Ids") == ["90", "1", "91", "1", "92"]
+
+        assert foreign.remove_track_from_playlist(pid, "1")  # takes 1a
+        root = _root(foreign)
+        assert _entries(root, "Ids") == ["90", "91", "1", "92"]
+        assert root.find(".//NODE[@Name='Ids']/TRACK[@Key='1']").get("Played") == "no"
+
+        assert foreign.remove_track_from_playlist(pid, "1")
+        assert _entries(_root(foreign), "Ids") == ["90", "91", "92"]
+
+    def test_an_entry_without_a_track_moves_with_the_one_before_it(self, foreign) -> None:
+        pid = _node_id(foreign, "Ids")
+        assert foreign.reorder_playlist_track(pid, "2", 0)
+        assert foreign.add_track_to_playlist(pid, "3")
+        root = _root(foreign)
+
+        assert _entries(root, "Ids") == ["90", "2", "1", "91", "1", "92", "3"]
+        played = [t.get("Played") for t in root.findall(".//NODE[@Name='Ids']/TRACK[@Key='1']")]
+        assert played == ["yes", "no"]
+
+    def test_a_list_by_path_names_every_track_by_path(self, foreign) -> None:
+        pid = _node_id(foreign, "Paths")
+        assert foreign.add_track_to_playlist(pid, "3")
+        foreign.tracks["2"]["path"] = foreign.tracks["2"]["path"].replace("two", "2 b")
+        root = _root(foreign)
+        locations = [t.get("Location") for t in root.iterfind("COLLECTION/TRACK")]
+
+        assert root.find(".//NODE[@Name='Paths']").get("KeyType") == "1"
+        assert _entries(root, "Paths") == [
+            locations[1],
+            _LOC.format("lost"),
+            locations[0],
+            locations[2],
+        ]
+        assert "2%20b" in locations[1]
+        again = RekordboxXMLDB()
+        assert again.load_xml(str(foreign._xml_path))
+        ids = [t["id"] for t in again.get_playlist_tracks(_node_id(again, "Paths"))]
+        assert ids == ["2", "1", "3"]
+
+    def test_entries_leave_with_their_playlist_and_stay_with_a_renamed_one(self, foreign) -> None:
+        assert foreign.delete_playlist(_node_id(foreign, "Gone"))
+        assert foreign.rename_playlist(_node_id(foreign, "Ids"), "Renamed")
+        folder = foreign.create_folder("F")["ID"]
+        assert foreign.move_playlist(_node_id(foreign, "Renamed"), folder)
+        root = _root(foreign)
+
+        assert root.findall(".//TRACK[@Key='93']") == []
+        assert _entries(root.find(".//NODE[@Name='F']"), "Renamed")[::2] == ["90", "91", "1"]
+
+    def test_a_deleted_track_does_not_come_back(self, foreign) -> None:
+        assert foreign.delete_track("1")
+        root = _root(foreign)
+
+        assert _entries(root, "Ids") == ["90", "91", "2", "92"]
+        assert _entries(root, "Paths") == [_LOC.format("two"), _LOC.format("lost")]
+        assert "one.mp3" not in foreign._xml_path.read_text("utf-8")
+
+    def test_an_edited_rule_keeps_what_the_editor_does_not_know(self, foreign) -> None:
+        old = dict(Operator="1", ValueRight="", ValueUnit="0", Field="1")
+        rule = {
+            "LogicalOperator": "all",
+            "AutomaticUpdate": "1",
+            "conditions": [
+                {**old, "ValueLeft": "None"},
+                {**old, "ValueLeft": "Three"},
+                {**old, "ValueLeft": "x", "Field": "5"},
+            ],
+        }
+        assert foreign.update_smart_playlist(_node_id(foreign, "Rule"), rule)
+        smart = _root(foreign).find(".//SmartList")
+
+        assert smart.attrib == {"LogicalOperator": "all", "Id": "77"}
+        assert [(c.get("ValueLeft"), c.get("Hint")) for c in smart] == [
+            ("None", "b"),
+            ("Three", "a"),
+            ("x", None),
+        ]
+
+    def test_another_library_gets_none_of_it(self, foreign, tmp_path: Path) -> None:
+        foreign.start_empty(tmp_path / "new.xml", None)
+
+        assert "club" not in (tmp_path / "new.xml").read_text("utf-8")
+
+    def test_new_beats_and_cues_leave_the_unknown_children_in_order(self, foreign) -> None:
+        track = foreign.tracks["1"]
+        track["beatGrid"] = [{"time": i / 2, "bpm": 120.0, "beat": 1} for i in range(4)]
+        track["positionMarks"] = []
+        tags = [e.tag for e in _root(foreign).find("COLLECTION/TRACK")]
+
+        assert tags == ["HEAD", "TEMPO", "NOTE", "TEMPO", "TEMPO", "TEMPO", "NOTE", "DEEP"]

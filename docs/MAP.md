@@ -258,22 +258,32 @@
 | `frontend/src/components/shared/seededWaveform.js` | seededWaveform — deterministic pseudo-waveform generator + painter. |
 | `frontend/src/components/shared/viewMenus.js` | Item builders for every right-click menu in the app (shared/ContextMenu.jsx renders |
 | `frontend/src/components/trackEditor/cueMarkers.js` | Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a |
+| `frontend/src/components/trackEditor/cueMenus.js` | The right-click menu of a cue, on its pad or its row of the list (shared/ContextMenu.jsx |
+| `frontend/src/components/trackEditor/cueMenus.test.js` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/cueModel.js` | Edits of a track's cue list (`cues.items` of /api/track-edits), pure. |
 | `frontend/src/components/trackEditor/cueModel.test.js` | *(no module docstring)* |
+| `frontend/src/components/trackEditor/earlierEdits.js` | Cue edits of an earlier library entry: after a new import the same file has a new id, and |
+| `frontend/src/components/trackEditor/earlierEdits.test.js` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/editorKeys.js` | Key matching of the Track-Editor page. |
 | `frontend/src/components/trackEditor/editorModel.js` | Pure helpers of the Track-Editor page: times, list order, grid and status texts. |
 | `frontend/src/components/trackEditor/editorStore.js` | The one save queue and the one undo history of the app: they outlive a track change and |
 | `frontend/src/components/trackEditor/history.js` | Undo / redo of the cue lists, one line per `key` (library and track), kept while the app runs. |
 | `frontend/src/components/trackEditor/loopModel.js` | Loop and beat arithmetic of the Track-Editor page, pure. |
+| `frontend/src/components/trackEditor/lostEdits.js` | Unsaved cue edits of tracks that have left the library: the backend refuses them for |
+| `frontend/src/components/trackEditor/lostEdits.test.js` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/markerDrag.js` | Dragging a cue on the wave with the pointer. |
 | `frontend/src/components/trackEditor/openTrackEditor.js` | Window event that opens a track on the Track-Editor page. |
 | `frontend/src/components/trackEditor/saveQueue.js` | Saves the cue lists of the Track-Editor page (`/api/track-edits`), pure: client, storage |
 | `frontend/src/components/trackEditor/saveQueue.test.js` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/trackEditor.test.js` | *(no module docstring)* |
+| `frontend/src/components/trackEditor/useCueClicks.js` | Click handlers of the pads and rows: `clicks(id, onClick)`, `id` null for an empty pad. |
 | `frontend/src/components/trackEditor/useCueEditing.js` | What the user does to the cue list of the open track. |
-| `frontend/src/components/trackEditor/useEditedTracks.js` | Tracks of the open library with a cue edit in this app: Map of track id to `{ rev, unsaved }`, the same Map u… |
+| `frontend/src/components/trackEditor/useEarlierEdits.js` | The toasts of the mounted page. |
+| `frontend/src/components/trackEditor/useEditedTracks.js` | `edited`: tracks of the open library with a cue edit in this app, a Map of track id to `{ rev, unsaved }`, th… |
+| `frontend/src/components/trackEditor/useLostEdits.js` | Every dialog of the page goes through this: never one on top of another. |
 | `frontend/src/components/trackEditor/useTrackEditorKeys.js` | Keyboard of the Track-Editor page. |
 | `frontend/src/components/trackEditor/useTrackEdits.js` | Cues, loops and grid of one track (`GET /api/track-edits/{id}`), asked again every 3 s while the backend stil… |
+| `frontend/src/components/trackEditor/wheelZoom.js` | Ctrl+wheel on the main wave, pure. |
 | `frontend/src/components/usb/usbViewPanels.test.js` | Which cards the USB view shows for a connected and for an absent stick: the real UsbView, rendered to HTML. |
 | `frontend/src/components/usePhraseBatch.js` | usePhraseBatch — start + poll a phrase-cue batch job. |
 | `frontend/src/components/waveform/computeBeats.js` | Builds the beat array used for grid rendering + snap-to-grid. |
@@ -328,6 +338,10 @@
 | `frontend/src/utils/openExternal.test.js` | node:test — `node --test frontend/src/utils/openExternal.test.js` |
 | `frontend/src/utils/playerState.js` | Mini-player decisions without the DOM (components/Player.jsx). |
 | `frontend/src/utils/playerState.test.js` | playerState: which play / pause events of the <audio> element set the button, and what the mini-player takes … |
+| `frontend/src/utils/playlistCopy.js` | "Duplizieren" in the playlist tree: a copy with the same content, or a text that says what is missing. |
+| `frontend/src/utils/playlistCopy.test.js` | Backend stand-in with the answers of app/main.py. |
+| `frontend/src/utils/playlistEntries.js` | Which stored playlist entry a table row stands for. |
+| `frontend/src/utils/playlistEntries.test.js` | playlistEntries: the visible row of a sorted or searched playlist -> its stored entry. |
 | `frontend/src/utils/pollUntil.js` | Ask `check` again until it gives a truthy result or `timeoutMs` has passed. |
 | `frontend/src/utils/pollUntil.test.js` | pollUntil: the boot read of the remembered library mode waits with it until the backend answers (the desktop … |
 | `frontend/src/utils/rankingSession.js` | Ranking mode without the DOM: what the view shows for a queue, and what a save did (stay on the track or go o… |
@@ -447,10 +461,13 @@
 | `frontend/src/components/shared/ContextMenu.jsx` | App-wide right-click menu. |
 | `frontend/src/components/shared/GlobalContextMenu.jsx` | Two jobs: |
 | `frontend/src/components/shared/WaveformMiniCanvas.jsx` | WaveformMiniCanvas — Reusable lightweight canvas waveform renderer Shared across WaveformOverview (DAW mini-m… |
+| `frontend/src/components/trackEditor/ActiveLoopBadge.jsx` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/CueList.jsx` | Memory cues and memory loops, plus hot cues past H that have no pad. |
+| `frontend/src/components/trackEditor/CueNameField.jsx` | The name of a cue as a text field, in place of the name. |
 | `frontend/src/components/trackEditor/CuePads.jsx` | Hot cues A-H. |
 | `frontend/src/components/trackEditor/EditorHeader.jsx` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/EditorTrackList.jsx` | *(no module docstring)* |
+| `frontend/src/components/trackEditor/LeftTracks.jsx` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/TrackEditorView.jsx` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/TrackWaveform.jsx` | Detail container border; the scrollbar is measured once it is there. |
 | `frontend/src/components/trackEditor/TransportBar.jsx` | Subscribes on its own: the page does not re-render with the playhead. |
@@ -621,6 +638,8 @@
 | `tests/test_phrase_db_writer.py` | Unit tests for app/phrase_db_writer.py (djmdCue memory-cue writer). |
 | `tests/test_playable_audio.py` | AIFF served as a virtual WAV (app/playable_audio.py + both stream routes). |
 | `tests/test_playcount_sync.py` | Tests for app/playcount_sync.py — USB <-> PC play-count sync engine. |
+| `tests/test_playlist_create_with_tracks.py` | ``POST /api/playlists/create`` with ``track_ids``: what "Duplizieren" relies on. |
+| `tests/test_playlist_entry_actions.py` | Remove and move act on one entry of a playlist that holds a track several times. |
 | `tests/test_playlist_tracks_light.py` | Track-list routes answer light rows by default (app/main.py ``_track_list_response``). |
 | `tests/test_popularity_engine.py` | PopularityStore tests (underground-mainstream-classifier T1-T3). |
 | `tests/test_quality_audit.py` | Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable scan, routes. |

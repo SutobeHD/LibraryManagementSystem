@@ -9,12 +9,16 @@
 //
 // `entry.status`: 'idle' nothing to save | 'waiting' | 'saving' | 'failed' tries again by
 // itself | 'stuck' the server refuses it | 'conflict' only the user can decide.
+// `entry.lost`: stuck because the library does not have the track any more (lostEdits.js).
 
 import { sameCues, withReadonly } from './cueModel.js';
 
 const PREFIX = 'lms.trackEdits.pending|';
 // Lists sent without an answer that are remembered, to know our own edit again.
 const MAX_SENT = 5;
+// The routes' own words (app/track_edits/routes.py `_known`); any other 404 is not about
+// the track.
+const TRACK_GONE = 'track not found';
 
 const keyOf = (library, trackId) => `${library}|${trackId}`;
 
@@ -52,7 +56,8 @@ export function createSaveQueue({
     const emit = () => listeners.forEach((fn) => fn());
     const get = (lib, trackId) => entries.get(keyOf(lib, trackId)) || null;
     const patch = (entry, changes) => {
-        const next = { ...entry, ...changes };
+        // Whatever happens to an entry, `lost` has to be found out again.
+        const next = { ...entry, lost: false, ...changes };
         entries.set(keyOf(entry.library, entry.trackId), next);
         return next;
     };
@@ -68,9 +73,10 @@ export function createSaveQueue({
                 return;
             }
             const { library: lib, trackId, op, items, rev, base_token, sent } = e;
+            const title = e.title || undefined;
             storage.setItem(
                 storageKey(e),
-                JSON.stringify({ library: lib, trackId, op, items, rev, base_token, sent })
+                JSON.stringify({ library: lib, trackId, title, op, items, rev, base_token, sent })
             );
         } catch (err) {
             // Full or blocked: the edit is still saved below, it only has no safety net.
@@ -93,6 +99,7 @@ export function createSaveQueue({
                 if (!Array.isArray(kept.items)) throw new Error('no cue list');
                 entries.set(keyOf(lib, kept.trackId), {
                     ...blank(lib, String(kept.trackId)),
+                    title: typeof kept.title === 'string' ? kept.title : '',
                     op: kept.op === 'discard' ? 'discard' : 'put',
                     items: kept.items,
                     rev: kept.rev,
@@ -113,6 +120,7 @@ export function createSaveQueue({
     const blank = (lib, trackId) => ({
         library: lib,
         trackId,
+        title: '', // '' while it is not known
         part: null, // the last answer of the server
         items: [], // what the page shows
         rev: 0,
@@ -123,6 +131,7 @@ export function createSaveQueue({
         rebase: false,
         sent: [],
         status: 'idle',
+        lost: false,
         message: '',
         conflict: null,
         attempts: 0,
@@ -292,13 +301,34 @@ export function createSaveQueue({
         }
         if (status === 404 && e.op === 'discard') {
             // The track has left the library, and its edit with it: nothing left to undo.
-            persist({ ...e, dirty: false });
-            entries.delete(keyOf(e.library, e.trackId));
-            onReplaced(e.library, e.trackId);
+            forget(e);
+            return;
+        }
+        if (status === 404 && detail === TRACK_GONE) {
+            // The backend may have opened another library since the request went out.
+            const reason = await whyNotNow(e);
+            const now = get(e.library, e.trackId);
+            if (now !== e || e.library !== library) {
+                if (now.status === 'saving' || now.status === 'failed') wait(now);
+                return;
+            }
+            if (reason) {
+                pause(e, reason);
+                return;
+            }
+            log(`cue edit of track ${e.trackId} not saved: the track has left the library`);
+            onTrouble(patch(e, { status: 'stuck', message, lost: true }));
             return;
         }
         log(`cue edit of track ${e.trackId} refused (${status}): ${message}`);
         onTrouble(patch(e, { status: 'stuck', message }));
+    }
+
+    /** Nothing is left of the entry, here and in the storage. */
+    function forget(e) {
+        persist({ ...e, dirty: false });
+        entries.delete(keyOf(e.library, e.trackId));
+        onReplaced(e.library, e.trackId);
     }
 
     function conflicting(e, { reason, current }, message) {
@@ -382,7 +412,7 @@ export function createSaveQueue({
             if (next) {
                 restore(next);
                 for (const e of [...entries.values()])
-                    if (e.library === next && e.dirty && e.status !== 'conflict')
+                    if (e.library === next && e.dirty && e.status !== 'conflict' && !e.lost)
                         wait(e, { attempts: 1 });
             }
             emit();
@@ -404,13 +434,14 @@ export function createSaveQueue({
             emit();
         },
 
-        /** A new list for a track that was read before. */
-        edit(lib, trackId, items) {
+        /** A new list for a track that was read before. `title` names it after a restart. */
+        edit(lib, trackId, items, title = '') {
             const e = get(lib, trackId);
             if (!e) return;
             const undecided = e.status === 'conflict';
             change(e, {
                 items,
+                title: title || e.title,
                 op: 'put',
                 ...(undecided ? {} : { status: 'waiting', message: '', attempts: 0, retryAt: 0 }),
             });
@@ -452,13 +483,14 @@ export function createSaveQueue({
         },
 
         /** The user's answer to `entry.conflict`; `keep` false takes the other state. */
-        resolve(lib, trackId, keep) {
+        resolve(lib, trackId, keep, title = '') {
             const e = get(lib, trackId);
             if (!e?.conflict) return;
             const { reason, current } = e.conflict;
             const moved = reason === 'base_moved';
             if (keep) {
                 change(e, {
+                    title: title || e.title,
                     op: 'put',
                     rev: current.rev,
                     base_token: moved ? current.current_token : current.base_token,
@@ -488,6 +520,19 @@ export function createSaveQueue({
             const e = get(lib, trackId);
             if (!e?.conflict || e.dirty) return;
             patch(e, { conflict: null });
+            emit();
+        },
+
+        /** Unsaved edits whose track has left `lib`; none while another library is open. */
+        lost(lib) {
+            if (lib !== library) return [];
+            return [...entries.values()].filter((e) => e.library === lib && e.lost);
+        },
+
+        /** Throws an entry of `lost` away, unless anything happened to it since. */
+        drop(e) {
+            if (!queue.lost(e.library).includes(e)) return;
+            forget(e);
             emit();
         },
 

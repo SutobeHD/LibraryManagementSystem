@@ -1,0 +1,2 @@
+- Track-Editor:
+  - Fixed: an unsaved cue edit of a track that is no longer in the library came back as the same error after every start and could not be discarded. The page now asks once, "Keep" (the default) or "Throw away"; a kept edit is saved when the track is back in the library, and otherwise asked about again after the next start.

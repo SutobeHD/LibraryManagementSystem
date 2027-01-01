@@ -453,6 +453,29 @@ def test_list_names_edits_and_orphans(live: RekordboxDB, client: TestClient) -> 
     assert client.get(API).json() == [], "another library has its own edits"
 
 
+def test_stored_edit_is_readable_without_its_track(live: RekordboxDB, client: TestClient) -> None:
+    url = f"{API}/100/cues"
+    assert client.get(url).status_code == 404, "nothing stored yet"
+    cues = _get(client)["cues"]
+    saved = _put(client, cues, _renamed(cues)).json()
+    path = live.active_db.tracks["100"]["path"]
+    stored = client.get(url).json()
+    assert stored["items"] == saved["items"]
+    assert (stored["content_id"], stored["part"], stored["rev"]) == ("100", "cues", 1)
+    assert (stored["title"], stored["artist"], stored["path"]) == ("Song", "Someone", path)
+    assert stored["updated_at"]
+    assert client.get(f"{API}/100/grid").status_code == 404
+    assert client.get(f"{API}/100/beats").status_code == 422
+
+    live.active_db.tracks.pop("100")
+    assert client.get(url).json() == stored
+    assert client.delete(url, params={"rev": 1}).status_code == 200
+    assert client.get(url).status_code == 404, "discarded"
+
+    live.loaded = False
+    assert client.get(url).status_code == 503
+
+
 # ----------------------------------------------------------------------------- validation
 
 
@@ -745,6 +768,7 @@ def test_503_while_the_library_loads(
         answers = [
             client.get(f"{API}/100"),
             client.get(API),
+            client.get(f"{API}/100/cues"),
             _put(client, cues, _renamed(cues)),
             client.delete(f"{API}/100/cues", params={"rev": 0}),
         ]
@@ -753,7 +777,7 @@ def test_503_while_the_library_loads(
         thread.join()
     assert [(r.status_code, r.json()["detail"]) for r in answers] == [
         (503, "library is loading")
-    ] * 4
+    ] * 5
 
     # Nothing is loading below, so the text must not invite a page to wait.
     live.active_db.loaded = False  # set_mode() without a load
@@ -788,7 +812,11 @@ def test_damaged_row_is_named_and_left_alone(
     con.commit()
     con.close()
     before = raw_row()
-    for r in (client.get(f"{API}/100"), _put(client, saved, _renamed(cues, "x"))):
+    for r in (
+        client.get(f"{API}/100"),
+        client.get(f"{API}/100/cues"),
+        _put(client, saved, _renamed(cues, "x")),
+    ):
         assert r.status_code == 500
         assert "damaged" in r.json()["detail"]
     assert raw_row() == before

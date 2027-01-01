@@ -29,13 +29,16 @@ const lacksTag = (track, pattern) =>
 
 /**
  * File stem for `track` under `pattern`; '' when nothing usable is left. A slash in the
- * artist joins two names, so it becomes a hyphen; anywhere else it is dropped. Also ''
+ * artist joins two names, so it becomes a hyphen; at the start or end of the artist it
+ * joins nothing and goes, with the spaces around it; anywhere else it is dropped. Also ''
  * when the pattern asks for an artist or title the track does not have: the old file name
  * may be the only place that holds it.
  */
 export const buildRenameName = (track, pattern) => {
     if (lacksTag(track, pattern)) return '';
-    const artist = String(track.Artist || '').replaceAll('/', '-');
+    const artist = String(track.Artist || '')
+        .replace(/^ *\/[ /]*| *\/[ /]*$/g, '')
+        .replaceAll('/', '-');
     // Functions as replacement: in a replacement text `$$` and `$&` have a meaning.
     let name = pattern
         .replaceAll('%Artist%', () => artist)

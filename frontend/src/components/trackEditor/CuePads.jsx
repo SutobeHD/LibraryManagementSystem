@@ -1,14 +1,33 @@
 import React from 'react';
 import { Repeat } from 'lucide-react';
+import ActiveLoopBadge from './ActiveLoopBadge';
+import CueNameField from './CueNameField';
 import { HOT_CUE_SLOTS, slotLetter } from './cueModel';
+import { activeLoopHint } from './cueMenus';
 import { formatBeats, formatClock } from './editorModel';
 import { loopBeats } from './loopModel';
+import { useCueClicks } from './useCueClicks';
 
 /**
  * Hot cues A-H. A click jumps to the cue (`onJump`) or sets an empty pad (`onSet(slot)`),
- * Shift+click clears it (`onClear(slot)`). `beats`: the grid, for the length of a loop.
+ * Shift+click clears it (`onClear(slot)`), a double click renames it (`onRename(id)`), a
+ * right click opens its menu (`onMenu(event, marker)`). `beats`: the grid, for the length
+ * of a loop. `renaming`: the cue whose name is a field, `{ id, name, onSave, onCancel }`.
  */
-const CuePads = ({ markers, beats, notice, locked, selectedId, onJump, onSet, onClear }) => {
+const CuePads = ({
+    markers,
+    beats,
+    notice,
+    locked,
+    selectedId,
+    renaming,
+    onJump,
+    onSet,
+    onClear,
+    onRename,
+    onMenu,
+}) => {
+    const clicks = useCueClicks(onRename);
     const bySlot = new Map(markers.filter((m) => m.kind === 'hot').map((m) => [m.slot, m]));
     return (
         <section className="w-[300px] shrink-0 flex flex-col border-r border-line-subtle">
@@ -28,7 +47,7 @@ const CuePads = ({ markers, beats, notice, locked, selectedId, onJump, onSet, on
                                 key={slot}
                                 type="button"
                                 disabled={locked}
-                                onClick={() => onSet(slot)}
+                                {...clicks(null, () => onSet(slot))}
                                 title={`Set hot cue ${letter} at the playhead (key ${slot + 1})`}
                                 className="rounded-mx-sm border border-dashed border-line-subtle p-[6px] flex items-start text-[13px] leading-none font-semibold text-ink-placeholder enabled:hover:bg-mx-hover enabled:hover:text-ink-secondary transition-colors"
                             >
@@ -38,14 +57,23 @@ const CuePads = ({ markers, beats, notice, locked, selectedId, onJump, onSet, on
                     }
                     const length =
                         m.end === null ? null : loopBeats(beats, { in: m.start, out: m.end });
+                    const isRenamed = m.id === renaming?.id;
+                    // A field inside of a button would press it with Space.
+                    const Pad = isRenamed ? 'div' : 'button';
+                    const actions = isRenamed
+                        ? {}
+                        : {
+                              type: 'button',
+                              'aria-pressed': m.id === selectedId,
+                              onContextMenu: (e) => onMenu(e, m),
+                              title: `${letter}  ${[m.name || formatClock(m.start), activeLoopHint(m)].filter(Boolean).join('  ')}  (key ${slot + 1}, Shift clears, double click renames)`,
+                              ...clicks(m.id, (e) => (e.shiftKey ? onClear(slot) : onJump(m))),
+                          };
                     return (
-                        <button
+                        <Pad
                             key={slot}
-                            type="button"
-                            aria-pressed={m.id === selectedId}
-                            onClick={(e) => (e.shiftKey ? onClear(slot) : onJump(m))}
-                            title={`${letter}  ${m.name || formatClock(m.start)}  (key ${slot + 1}, Shift clears)`}
-                            className="relative min-w-0 aria-pressed:ring-1 aria-pressed:ring-ink-secondary rounded-mx-sm p-[6px] flex flex-col text-left hover:brightness-125 transition-[filter]"
+                            {...actions}
+                            className={`relative min-w-0 rounded-mx-sm p-[6px] flex flex-col text-left ${isRenamed ? 'ring-1 ring-ink-secondary' : 'aria-pressed:ring-1 aria-pressed:ring-ink-secondary hover:brightness-125 transition-[filter]'}`}
                             style={{
                                 borderLeft: `3px solid ${m.color}`,
                                 background: `color-mix(in srgb, ${m.color} 11%, var(--mx-card))`,
@@ -57,16 +85,24 @@ const CuePads = ({ markers, beats, notice, locked, selectedId, onJump, onSet, on
                             >
                                 {letter}
                             </span>
-                            {m.end !== null && (
+                            <ActiveLoopBadge
+                                marker={m}
+                                className="absolute top-[4px] right-[4px]"
+                            />
+                            {m.end !== null && !activeLoopHint(m) && (
                                 <Repeat
                                     size={11}
                                     className="absolute top-[6px] right-[6px]"
                                     style={{ color: m.color }}
                                 />
                             )}
-                            <span className="mt-1 text-[11px] text-ink-primary truncate w-full">
-                                {m.name}
-                            </span>
+                            {isRenamed ? (
+                                <CueNameField {...renaming} />
+                            ) : (
+                                <span className="mt-1 text-[11px] text-ink-primary truncate w-full">
+                                    {m.name}
+                                </span>
+                            )}
                             {length !== null && (
                                 <span className="text-[10px] text-ink-muted truncate w-full">
                                     {formatBeats(length)}
@@ -75,7 +111,7 @@ const CuePads = ({ markers, beats, notice, locked, selectedId, onJump, onSet, on
                             <span className="mt-auto text-[10px] font-mono text-ink-secondary">
                                 {formatClock(m.start)}
                             </span>
-                        </button>
+                        </Pad>
                     );
                 })}
             </div>

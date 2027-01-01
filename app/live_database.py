@@ -28,6 +28,31 @@ logger = logging.getLogger(__name__)
 
 _MISSING = object()
 
+
+class PlaylistEntryChanged(LookupError):
+    """The playlist position a caller named does not hold the track it named."""
+
+
+def playlist_entry_place(shown: list[int], index: int, target: int = 0) -> tuple[int, int]:
+    """Translate positions among the listed playlist entries into places of the full list.
+
+    ``shown`` holds the place of every listed entry in the full list (entries whose track
+    left the library or is hidden are missing there). Returns the place of entry ``index``
+    and the place it goes to, counted without the entry itself, so that it is then listed
+    at ``target`` (clamped).
+    """
+    if not 0 <= index < len(shown):
+        raise PlaylistEntryChanged(f"no playlist entry at position {index}")
+    place = shown[index]
+    others = shown[:index] + shown[index + 1 :]
+    target = max(0, min(target, len(others)))
+    if target == index:
+        return place, place
+    after = target == len(others)
+    anchor = others[-1] if after else others[target]
+    return place, anchor - (anchor > place) + after
+
+
 # File types rbox 0.1.7 knows. ``create_content`` with any other one (.ogg, .opus, .wma,
 # .aac, .alac) is a Rust panic that ends the whole backend process, not an exception
 # (measured 2026-12-18).
@@ -1812,23 +1837,58 @@ class LiveRekordboxDB:
             logger.error(f"Failed to add track {tid} to playlist {pid}: {e}")
             return False
 
-    def remove_track_from_playlist(self, pid, tid):
+    def _playlist_song_place(
+        self, pid: str, tid: str, songs: list[Any], index: int, target: int = 0
+    ) -> tuple[int, int]:
+        """Place in ``songs`` of the entry ``get_playlist_tracks`` lists at ``index``.
+
+        Second value: where it goes for ``target``, see ``playlist_entry_place``. Raises
+        ``PlaylistEntryChanged`` when another track is listed there, or for a folder (one list
+        without doubles of its own rows and those of its playlists) or an intelligent list,
+        where a listed row is no position.
+        """
+        node = next((p for p in self.playlists if str(p["ID"]) == pid), None)
+        shown: list[int] = []
+        if (
+            node is not None
+            and str(node.get("Type")) not in ("0", "4")
+            and not any(str(p["ParentID"]) == pid for p in self.playlists)
+        ):
+            shown = [i for i, r in enumerate(songs) if str(r.content_id) in self.tracks]
+        try:
+            place, goal = playlist_entry_place(shown, index, target)
+            if str(songs[place].content_id) != tid:
+                raise PlaylistEntryChanged(f"position {index} holds another track than {tid}")
+        except PlaylistEntryChanged:
+            # The view may have been served from a stale cache: its reload must help.
+            self._refresh_playlist_tracks(pid)
+            raise
+        return place, goal
+
+    def remove_track_from_playlist(self, pid, tid, index: int | None = None):
+        """Remove one entry of a track: the first, or the one listed at 0-based ``index``.
+
+        Raises ``PlaylistEntryChanged`` when ``index`` does not hold that track.
+        """
         # rbox's delete_playlist_song takes the DjmdSongPlaylist row id — NOT
         # (playlist_id, track_id). Passing two args raises TypeError on every
         # call, which is how this silently never worked. Verified against
         # rbox 0.1.7 `_rbox.pyi:2422` and empirically in
         # scripts/dev/rbox_artist_merge_probe.py.
         try:
-            row = next(
-                (r for r in self.db.get_playlist_songs(str(pid)) if str(r.content_id) == str(tid)),
-                None,
-            )
+            songs = list(self.db.get_playlist_songs(str(pid)))
+            if index is None:
+                row = next((r for r in songs if str(r.content_id) == str(tid)), None)
+            else:
+                row = songs[self._playlist_song_place(str(pid), str(tid), songs, index)[0]]
             if row is None:
                 logger.warning("track %s is not in playlist %s — nothing to remove", tid, pid)
                 return False
             self.db.delete_playlist_song(str(row.id))
             self._refresh_playlist_tracks(pid)
             return True
+        except PlaylistEntryChanged:
+            raise
         except Exception as e:
             logger.error(f"Failed to remove track {tid} from playlist {pid}: {e}")
             return False
@@ -1900,15 +1960,26 @@ class LiveRekordboxDB:
             logger.error(f"Failed to resolve playlist path {path}: {e}")
             return None
 
-    def reorder_playlist_track(self, pid: str, track_id: str, new_index: int) -> bool:
+    def reorder_playlist_track(
+        self, pid: str, track_id: str, new_index: int, from_index: int | None = None
+    ) -> bool:
         """Move a track to 0-based position ``new_index`` of the playlist (clamped).
 
-        Same contract as the XML backend. Used to be remove + add, which always put the
-        track at the end and still answered success.
+        Same contract as the XML backend: the first entry of the track moves, or the one
+        listed at ``from_index`` (``PlaylistEntryChanged`` when that is another track). Used
+        to be remove + add, which always put the track at the end and still answered success.
         """
         try:
             songs = sorted(self.db.get_playlist_songs(str(pid)), key=lambda r: int(r.track_no or 0))
-            me = next((r for r in songs if str(r.content_id) == str(track_id)), None)
+            if from_index is None:
+                me = next((r for r in songs if str(r.content_id) == str(track_id)), None)
+            else:
+                place, new_index = self._playlist_song_place(
+                    str(pid), str(track_id), songs, from_index, new_index
+                )
+                if new_index == place:
+                    return True
+                me = songs[place]
             if me is None:
                 logger.warning("track %s is not in playlist %s — nothing to reorder", track_id, pid)
                 return False
@@ -1922,6 +1993,8 @@ class LiveRekordboxDB:
                     self.db.move_playlist_song(str(me.id), seq)
             self._refresh_playlist_tracks(pid)
             return True
+        except PlaylistEntryChanged:
+            raise
         except Exception as e:
             logger.error(f"Failed to reorder playlist track: {e}")
             return False

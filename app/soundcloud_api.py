@@ -941,11 +941,13 @@ class SoundCloudPlaylistAPI:
 
     @staticmethod
     @_keeps_cache_clear
-    def get_playlists(auth_token: str) -> list[dict]:
+    def get_playlists(auth_token: str) -> SCResultList:
         """
         Fetch ALL playlists for the authenticated user.
         Follows next_href pagination until exhausted (Criterion 8).
-        Raises AuthExpiredError on token problems (Criterion 5).
+        Raises AuthExpiredError on token problems (Criterion 5), PlaylistFetchError when
+        the answer is unreadable: "no playlists" is only what SoundCloud says itself.
+        `truncated` on the result: there are more playlists than these.
         """
         urn = user_urn(SoundCloudPlaylistAPI._resolve_user_id(auth_token))
         headers = SoundCloudPlaylistAPI._get_headers(auth_token)
@@ -992,7 +994,9 @@ class SoundCloudPlaylistAPI:
             truncated,
             reason or "-",
         )
-        return playlists
+        if truncated and not playlists:
+            raise PlaylistFetchError("SoundCloud sent an unreadable answer.")
+        return SCResultList(playlists, truncated=truncated, stop_reason=reason)
 
     @staticmethod
     @_keeps_cache_clear

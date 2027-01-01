@@ -528,6 +528,7 @@ The app's own per-user data folder, in one place.
 
 *(no module docstring)*
 
+- `place_drop_mark()` — Set the one DROP memory cue an analysis gives an XML track, or move it to ``start``.
 - `db_lock()` — Acquire `_db_write_lock` for the duration of the `with` block.
 - `serialise_mutators()` — Run every public mutator of ``cls`` (told by its name) under `_db_write_lock`.
 - `flush_pending_saves()` — Write every XML library with unsaved changes.
@@ -599,7 +600,7 @@ The app's own per-user data folder, in one place.
 - `  RekordboxDB.rename_playlist()`
 - `  RekordboxDB.move_playlist()`
 - `  RekordboxDB.delete_playlist()`
-- `  RekordboxDB.reorder_playlist_track()`
+- `  RekordboxDB.reorder_playlist_track()` — Move one entry: the first of the track, or the one listed at ``from_index``.
 - `  RekordboxDB.create_folder()`
 - `  RekordboxDB.create_smart_playlist()`
 - `  RekordboxDB.update_smart_playlist()`
@@ -607,7 +608,7 @@ The app's own per-user data folder, in one place.
 - `  RekordboxDB.get_tracks_missing_artwork()` — Returns a list of tracks where Artwork is empty or None.
 - `  RekordboxDB.create_playlist()`
 - `  RekordboxDB.add_track_to_playlist()`
-- `  RekordboxDB.remove_track_from_playlist()`
+- `  RekordboxDB.remove_track_from_playlist()` — Remove one entry: the first of the track, or the one listed at ``index``.
 - `  RekordboxDB.get_playlist_children()` — Direct children of a playlist folder, read from the backend not the cache.
 - `  RekordboxDB.get_playlist_by_id()` — One playlist/folder node by id, or None when it no longer exists.
 - `  RekordboxDB.get_playlist_track_ids()` — Track ids currently in a playlist, read from the backend not the cache.
@@ -1026,6 +1027,8 @@ The only place in ``app/`` that imports librosa: call ``load_librosa()``.
 
 *(no module docstring)*
 
+- `PlaylistEntryChanged` — The playlist position a caller named does not hold the track it named.
+- `playlist_entry_place()` — Translate positions among the listed playlist entries into places of the full list.
 - `LiveRekordboxDB`
 - `  LiveRekordboxDB.db()` — Thread-safe access to the database connection.
 - `  LiveRekordboxDB.load()` — Loads the library from the live master.db.
@@ -1061,7 +1064,7 @@ The only place in ``app/`` that imports librosa: call ``load_librosa()``.
 - `  LiveRekordboxDB.delete_playlist()`
 - `  LiveRekordboxDB.create_playlist()`
 - `  LiveRekordboxDB.add_track_to_playlist()`
-- `  LiveRekordboxDB.remove_track_from_playlist()`
+- `  LiveRekordboxDB.remove_track_from_playlist()` — Remove one entry of a track: the first, or the one listed at 0-based ``index``.
 - `  LiveRekordboxDB.get_playlist_children()` — Direct children of a playlist folder, straight from the DB.
 - `  LiveRekordboxDB.get_playlist_by_id()` — One playlist/folder node by id, straight from the DB — None when it is gone.
 - `  LiveRekordboxDB.get_playlist_track_ids()` — Content ids currently linked to a playlist, read fresh (not from the cache).
@@ -1115,8 +1118,8 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `PlRenameReq`
 - `PlDeleteReq`
 - `PlMoveReq`
-- `PlReorderReq`
-- `PlRemoveTrackReq`
+- `PlReorderReq` — ``from_index`` / ``target_index``: 0-based, in the order GET /api/playlist/{pid}/tracks returns.
+- `PlRemoveTrackReq` — ``index``: 0-based position in GET /api/playlist/{pid}/tracks; None = the first entry.
 - `ProjectReq`
 - `DBModeReq`
 - `ArtistFavouriteReq`
@@ -2116,6 +2119,7 @@ track_edits.model — one shape for cues and beat grids, whatever library they c
 - `GridPut`
 - `list_edits()` — All live edits of the open library, also of tracks that have left it.
 - `get_edits()` — Track, cues and grid: the saved edit where there is one, else the library's state.
+- `get_stored_edit()` — The stored edit of one part alone, also of a track that has left the library.
 - `put_cues()` — Save the whole cue list of a track; answers the new state of the part.
 - `put_grid()` — Save the whole beat grid of a track; answers the new state of the part.
 - `discard_edit()` — Discard one part.
@@ -2736,7 +2740,7 @@ Where the session token of the running backend comes from, and what the UI does
 Cue and loop edits of the Track-Editor page, kept by the app itself.
 
 - `fetchTrackEdits()` — export const editLibraryOf = (status) => status?.loaded ?
-- `cueEditClient()` — export const fetchEditedTracks = async (config) => (await api.get('/api/track-edits', config)).data;
+- `fetchEditedTracks()` — export const fetchStoredCues = async (trackId, config) => (await api.get(`${urlOf(trackId)}/cues`, …
 
 ### `frontend/src/audio/AudioRegion.js`
 
@@ -3401,9 +3405,19 @@ Item builders for every right-click menu in the app (shared/ContextMenu.jsx rend
 Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a
 
 - `MEMORY_COLOR()` — Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a small triangl…
-- `buildMarkers()` — export function cueColor(cue) { if (Array.isArray(cue.rgb)) return css(cue.rgb); if (cue.slot < 0) …
-- `namesThatFit()` — Ids of the hot cues whose name fits before the next flag at `pxPerSec`.
+- `cueColor()` — export const MARKER_INK = '#0A0C10'; const GRIP_PX = 6; const GRIP_ALPHA = 0.4; // A grip at the lo…
+- `namesThatFit()` — export function buildMarkers(items) { return (items || []) .map((cue) => ({ id: String(cue.id), kin…
 - `drawMarkers()` — Draws the markers on the regions plugin of a wave that is `ready` (before that a region lands at 0).
+
+### `frontend/src/components/trackEditor/cueMenus.js`
+
+The right-click menu of a cue, on its pad or its row of the list (shared/ContextMenu.jsx
+
+- `cueMenuItems()` — export function activeLoopHint(marker) { if (!marker.active_loop || marker.end === null) return '';…
+
+### `frontend/src/components/trackEditor/cueMenus.test.js`
+
+*(no module docstring)*
 
 ### `frontend/src/components/trackEditor/cueModel.js`
 
@@ -3419,8 +3433,23 @@ Edits of a track's cue list (`cues.items` of /api/track-edits), pure.
 - `sameCues()` — export const lastPosition = (durationS) => durationS > 0 ?
 - `withReadonly()` — `items` with the read-only cues of `source`.
 - `addCue()` — New hot cue (`slot` 0-7) or memory cue (`slot` -1), with `out_ms` as a loop.
+- `resizeCue()` — export function moveCue(items, id, in_ms, durationS) { const { cue, error } = ownCue(items, id); if…
+- `setCueSlot()` — export function renameCue(items, id, name, durationS) { const { cue, error } = ownCue(items, id); i…
+- `setActiveLoop()` — Makes a loop the active one, the only one of the track, or takes that back.
+- `takeOverCues()` — The cues of an earlier library entry (`theirs`) in place of the own ones.
+- `removeCue()`
 
 ### `frontend/src/components/trackEditor/cueModel.test.js`
+
+*(no module docstring)*
+
+### `frontend/src/components/trackEditor/earlierEdits.js`
+
+Cue edits of an earlier library entry: after a new import the same file has a new id, and
+
+- `createEarlierEdits()` — `fetchCues(contentId)` answers `{ items }`, `confirm` works like confirmModal, `inTurn` comes from …
+
+### `frontend/src/components/trackEditor/earlierEdits.test.js`
 
 *(no module docstring)*
 
@@ -3450,6 +3479,8 @@ Pure helpers of the Track-Editor page: times, list order, grid and status texts.
 - `isBaseChanged()` — Rekordbox changed the cues after they were edited here.
 - `editStatus()` — Line in the header: `{ text, tone, detail, action }`.
 - `editedTracks()` — Stored edits (`rows` of `GET /api/track-edits`) with what the save queue knows better: Map of track…
+- `earlierEdit()` — The stored cue edit of an earlier library entry of the file at `path`, or null: its track has left …
+- `leftBehind()` — Edits whose track is no longer in the library, without those a track of the library has replaced: i…
 - `isSettled()` — export function sourceLabel(edits, libraryMode) { if (!edits) return ''; const { cues, grid } = edi…
 - `failedRead()` — State of the page after a GET for `trackId` failed; `last` is the one before.
 
@@ -3478,9 +3509,21 @@ Loop and beat arithmetic of the Track-Editor page, pure.
 - `timeAtBeat()` — export function beatPosition(beats, time) { const i = intervalAt(beats, beatBefore(beats, time)); r…
 - `beatLoop()` — export const hasTempo = (beats) => (beats?.length ??
 - `stepLength()` — export function loopBeats(beats, loop) { if (loop.in === null || loop.out === null || !hasTempo(bea…
-- `setLoopIn()` — export function resizeLoop(beats, loop, dir, duration) { const now = loopBeats(beats, loop); if (no…
-- `leavesLoop()` — export function setLoopOut(loop, time) { if (loop.in === null) return { error: 'Set the loop start …
-- `pointAt()` — export const engineOut = (loop, duration) => duration ?
+- `loopEdgeAt()` — export function resizeLoop(beats, loop, dir, duration) { const now = loopBeats(beats, loop); if (no…
+- `setLoopOut()` — export function setLoopIn(loop, time) { const at = wholeMs(time); return loop.out !== null && loop.…
+- `engineOut()` — export const leavesLoop = (loop, time) => loop.on && loop.out !== null && (time < loop.in - 1 / MS …
+- `newCuePosition()` — export const pointAt = (beats, time, quantize) => (quantize ?
+
+### `frontend/src/components/trackEditor/lostEdits.js`
+
+Unsaved cue edits of tracks that have left the library: the backend refuses them for
+
+- `nameOf()` — Unsaved cue edits of tracks that have left the library: the backend refuses them for ever, and the …
+- `createLostEdits()` — export function createTurns() { let last = Promise.resolve(); return (ask) => { const turn = last.t…
+
+### `frontend/src/components/trackEditor/lostEdits.test.js`
+
+*(no module docstring)*
 
 ### `frontend/src/components/trackEditor/markerDrag.js`
 
@@ -3510,17 +3553,35 @@ Saves the cue lists of the Track-Editor page (`/api/track-edits`), pure: client,
 
 *(no module docstring)*
 
+### `frontend/src/components/trackEditor/useCueClicks.js`
+
+Click handlers of the pads and rows: `clicks(id, onClick)`, `id` null for an empty pad.
+
+- `useCueClicks()` — Click handlers of the pads and rows: `clicks(id, onClick)`, `id` null for an empty pad.
+
 ### `frontend/src/components/trackEditor/useCueEditing.js`
 
 What the user does to the cue list of the open track.
 
 - `useCueEditing()` — What the user does to the cue list of the open track.
 
+### `frontend/src/components/trackEditor/useEarlierEdits.js`
+
+The toasts of the mounted page.
+
+- `useEarlierEdits()` — Offers the open track the cue edits of an earlier library entry of its file, and returns the rows o…
+
 ### `frontend/src/components/trackEditor/useEditedTracks.js`
 
-Tracks of the open library with a cue edit in this app: Map of track id to `{ rev, unsaved }`, the same Map until one is added or removed.
+`edited`: tracks of the open library with a cue edit in this app, a Map of track id to `{ rev, unsaved }`, the same Map until one is added …
 
-- `useEditedTracks()` — Tracks of the open library with a cue edit in this app: Map of track id to `{ rev, unsaved }`, the …
+- `useEditedTracks()` — `edited`: tracks of the open library with a cue edit in this app, a Map of track id to `{ rev, unsa…
+
+### `frontend/src/components/trackEditor/useLostEdits.js`
+
+Every dialog of the page goes through this: never one on top of another.
+
+- `useLostEdits()` — export const inTurn = createTurns(); // Outlives the page: what the user keeps is not asked about a…
 
 ### `frontend/src/components/trackEditor/useTrackEditorKeys.js`
 
@@ -3533,6 +3594,13 @@ Keyboard of the Track-Editor page.
 Cues, loops and grid of one track (`GET /api/track-edits/{id}`), asked again every 3 s while the backend still loads them.
 
 - `useTrackEdits()` — Cues, loops and grid of one track (`GET /api/track-edits/{id}`), asked again every 3 s while the ba…
+
+### `frontend/src/components/trackEditor/wheelZoom.js`
+
+Ctrl+wheel on the main wave, pure.
+
+- `wheelNotch()` — One wheel event: `sum` is what earlier small ones have left.
+- `anchorScroll()` — export const zoomStep = (steps, zoom, dir) => steps[steps.indexOf(zoom) + dir] ??
 
 ### `frontend/src/components/usb/usbViewPanels.test.js`
 
@@ -3948,6 +4016,30 @@ Mini-player decisions without the DOM (components/Player.jsx).
 ### `frontend/src/utils/playerState.test.js`
 
 playerState: which play / pause events of the <audio> element set the button, and what the mini-player takes up again after the editor or t…
+
+### `frontend/src/utils/playlistCopy.js`
+
+"Duplizieren" in the playlist tree: a copy with the same content, or a text that says what is missing.
+
+- `PLAYLIST_COPY_TOAST_MS()` — export const PLAYLIST_COPY_TIMEOUT_MS = 20 * 60_000;
+- `PLAYLIST_COPY_GAP_MS()` — export const PLAYLIST_COPY_MAX_NAMES = 10; /** Pause before each create call.
+- `duplicatePlaylist()` — Copies a playlist, an app smart list or a folder with everything in it next to the original, as "<n…
+
+### `frontend/src/utils/playlistCopy.test.js`
+
+Backend stand-in with the answers of app/main.py.
+
+### `frontend/src/utils/playlistEntries.js`
+
+Which stored playlist entry a table row stands for.
+
+- `ORDER_LOCKED_HINT()`
+- `positionAfterRemovals()` — export const storedPosition = (stored, row) => stored.indexOf(baseOf(row));
+- `planMove()` — Body fields of POST /api/playlists/reorder for a drop of visible row `from` on row `to`, null while…
+
+### `frontend/src/utils/playlistEntries.test.js`
+
+playlistEntries: the visible row of a sorted or searched playlist -> its stored entry.
 
 ### `frontend/src/utils/pollUntil.js`
 
@@ -4553,9 +4645,17 @@ Two jobs:
 
 WaveformMiniCanvas — Reusable lightweight canvas waveform renderer Shared across WaveformOverview (DAW mini-map), track row previews, and a…
 
+### `frontend/src/components/trackEditor/ActiveLoopBadge.jsx`
+
+*(no module docstring)*
+
 ### `frontend/src/components/trackEditor/CueList.jsx`
 
 Memory cues and memory loops, plus hot cues past H that have no pad.
+
+### `frontend/src/components/trackEditor/CueNameField.jsx`
+
+The name of a cue as a text field, in place of the name.
 
 ### `frontend/src/components/trackEditor/CuePads.jsx`
 
@@ -4571,6 +4671,10 @@ Hot cues A-H.
 
 - `COLLECTION()`
 - `OPENED()`
+
+### `frontend/src/components/trackEditor/LeftTracks.jsx`
+
+*(no module docstring)*
 
 ### `frontend/src/components/trackEditor/TrackEditorView.jsx`
 
@@ -6517,6 +6621,19 @@ Perf contracts of `app/database.py`: cached settings read + coalesced XML saves.
 - `  TestCoalescedSave.test_steady_mutations_are_saved_by_the_max_delay()`
 - `  TestCoalescedSave.test_failed_write_stays_dirty_until_a_later_flush()`
 - `  TestCoalescedSave.test_mutation_during_write_keeps_library_dirty()`
+- `foreign()`
+- `TestForeignParts`
+- `  TestForeignParts.test_a_save_without_a_change_keeps_the_whole_tree()`
+- `  TestForeignParts.test_one_new_rating_changes_only_that_rating()`
+- `  TestForeignParts.test_the_app_shows_only_entries_with_a_track()`
+- `  TestForeignParts.test_an_entry_without_a_track_follows_the_nearest_one_still_there()`
+- `  TestForeignParts.test_an_entry_without_a_track_moves_with_the_one_before_it()`
+- `  TestForeignParts.test_a_list_by_path_names_every_track_by_path()`
+- `  TestForeignParts.test_entries_leave_with_their_playlist_and_stay_with_a_renamed_one()`
+- `  TestForeignParts.test_a_deleted_track_does_not_come_back()`
+- `  TestForeignParts.test_an_edited_rule_keeps_what_the_editor_does_not_know()`
+- `  TestForeignParts.test_another_library_gets_none_of_it()`
+- `  TestForeignParts.test_new_beats_and_cues_leave_the_unknown_children_in_order()`
 
 ### `tests/test_db_lock_concurrency.py`
 
@@ -8234,6 +8351,44 @@ Tests for app/playcount_sync.py — USB <-> PC play-count sync engine.
 - `test_pc_write_sets_dj_play_count_through_update_content()`
 - `test_diff_route_matches_live_cache_rows_by_id()`
 
+### `tests/test_playlist_create_with_tracks.py`
+
+``POST /api/playlists/create`` with ``track_ids``: what "Duplizieren" relies on.
+
+- `live()`
+- `xml()`
+- `test_live_keeps_order_and_doubles()`
+- `test_live_refused_track_is_missing_in_the_read_back()`
+- `test_live_list_inside_a_new_folder()`
+- `test_xml_keeps_order()`
+- `test_xml_double_shows_as_a_shorter_list()`
+- `test_xml_folder_copy_gets_distinct_ids()` — XML ids are ``pl_<ms>``; Python's clock on Windows moves in steps of 15.6 ms.
+
+### `tests/test_playlist_entry_actions.py`
+
+Remove and move act on one entry of a playlist that holds a track several times.
+
+- `test_live_removes_the_named_entry_of_three()`
+- `test_live_removes_the_only_entry()`
+- `test_live_moves_the_named_entry()`
+- `test_live_counts_without_entries_whose_track_is_gone()` — The list the caller sees leaves "gone" out; positions count what is listed.
+- `test_live_other_track_at_the_position_changes_nothing()`
+- `test_live_refusal_refreshes_a_stale_list()` — The caller reloads after a refusal; the list it gets then must be the current one.
+- `test_live_folder_and_intelligent_list_have_no_entries()`
+- `test_live_without_a_position_takes_the_first()`
+- `test_entry_place_with_hidden_entries_between()`
+- `test_xml_removes_the_named_entry_of_three()`
+- `test_xml_moves_the_named_entry()`
+- `test_xml_other_track_at_the_position_changes_nothing()`
+- `test_xml_without_a_position_takes_the_first()`
+- `post()`
+- `facade()` — XML library behind the routes; "Set" = 1, 9 (streaming), 2, 1, 3.
+- `test_routes_act_on_the_named_entry()`
+- `test_routes_count_what_the_list_shows_while_streaming_is_hidden()`
+- `test_routes_refuse_a_changed_playlist()`
+- `test_routes_without_a_position()`
+- `test_route_says_500_when_the_write_failed()`
+
 ### `tests/test_playlist_tracks_light.py`
 
 Track-list routes answer light rows by default (app/main.py ``_track_list_response``).
@@ -8800,6 +8955,7 @@ SoundCloud sync: which tracks are missing, all likes, and the true reason of a f
 - `sc()`
 - `db()`
 - `post()`
+- `get()`
 - `TestMissingList`
 - `  TestMissingList.test_names_every_missing_track_in_sc_order()`
 - `  TestMissingList.test_is_there_when_nothing_matches()`
@@ -8831,6 +8987,31 @@ SoundCloud sync: which tracks are missing, all likes, and the true reason of a f
 - `  TestMerge.test_failed_fetch_changes_nothing()`
 - `  TestMerge.test_failed_reread_keeps_the_originals()` — No match in either source: an empty "required" set used to pass the check.
 - `  TestMerge.test_good_merge_still_deletes_the_originals()`
+- `  TestMerge.test_a_track_only_in_the_local_list_moves_along()` — Lost before: "30" is not on SoundCloud, so nothing missed it.
+- `  TestMerge.test_an_empty_soundcloud_playlist_loses_nothing()`
+- `  TestMerge.test_a_track_twice_in_the_original_goes_in_once()`
+- `  TestMerge.test_without_delete_originals_only_the_matches_are_added()`
+- `  TestMerge.test_a_never_synced_playlist_is_no_error()`
+- `  TestMerge.test_a_track_that_cannot_be_added_keeps_all()` — "20" is a match of SoundCloud, "30" stands only in the local list.
+- `  TestMerge.test_an_add_that_only_claims_success_keeps_all()`
+- `  TestMerge.test_a_hidden_track_of_the_original_is_not_overlooked()` — The facade leaves hidden streaming tracks out; the library itself has them.
+- `  TestMerge.test_two_local_lists_of_one_name_are_kept_and_named()`
+- `  TestMerge.test_the_merged_list_is_never_its_own_original()`
+- `  TestMerge.test_two_sources_of_one_title_delete_their_list_once()`
+- `  TestMerge.test_a_folder_or_smart_list_is_no_original()`
+- `  TestMerge.test_a_folder_as_target_keeps_all()`
+- `  TestMerge.test_a_failed_delete_is_reported()`
+- `  TestMerge.test_a_missing_id_is_named_and_its_list_stays()`
+- `  TestMerge.test_no_id_found_creates_nothing()`
+- `  TestMerge.test_ids_as_text_are_the_same_ids()`
+- `  TestMerge.test_unreadable_list_is_an_error()`
+- `  TestMerge.test_cut_list_merges_what_it_has()`
+- `  TestMerge.test_rekordbox_running_reads_and_writes_nothing()`
+- `  TestMerge.test_expired_login_stays_a_401()`
+- `TestListOfPlaylists` — GET /playlists and sync-all: unreadable is an error, cut short says so.
+- `  TestListOfPlaylists.test_unreadable_is_an_error_and_not_none()`
+- `  TestListOfPlaylists.test_cut_list_carries_the_flag()`
+- `  TestListOfPlaylists.test_an_account_without_playlists_stays_a_200()`
 
 ### `tests/test_security_compare.py`
 
@@ -9676,6 +9857,7 @@ Track-Editor store: the one cue / grid shape, saving, conflicts, failures, auth.
 - `test_later_save_keeps_or_replaces_the_base()`
 - `test_discard_then_save_keeps_rev_rising()`
 - `test_list_names_edits_and_orphans()`
+- `test_stored_edit_is_readable_without_its_track()`
 - `test_bad_cues_are_refused()`
 - `test_not_a_number_is_refused()`
 - `test_limits_at_the_edge_pass()`
@@ -9743,6 +9925,12 @@ Track-metadata writes refuse fields and values the backend cannot store (issue K
 - `test_track_route_rejects_an_unknown_body_key()`
 - `test_track_route_400_on_an_out_of_range_value()`
 - `test_track_route_writes_the_ranking_view_fields()`
+- `test_xml_colour_is_read_and_reading_it_changes_nothing()`
+- `test_xml_colour_sent_back_unchanged_stays_as_the_file_had_it()` — An edit form sends the colour it shows; as a number, not as the text of the file.
+- `analyse()` — Run the analyse route of track 1 with a made-up result.
+- `test_xml_every_analysis_moves_the_one_drop_mark()`
+- `test_xml_analysis_without_a_drop_sets_no_mark()` — ``dropTime`` 0.0 means none was found.
+- `test_live_analysis_marks_as_before()`
 
 ### `tests/test_track_vectors.py`
 
