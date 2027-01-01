@@ -6,6 +6,7 @@ import {
     useCallback,
     useMemo,
     useDeferredValue,
+    useSyncExternalStore,
 } from 'react';
 import api, {
     getScAuthMode,
@@ -18,6 +19,7 @@ import { log } from '../utils/log';
 import { SEARCH_SYNTAX_HINT, filterTracks } from '../utils/trackSearch';
 import { labelPlaylistsSummary } from '../utils/labelPlaylists';
 import { onLibraryTracksChanged } from '../utils/libraryEvents';
+import { playlistAnalysis } from '../utils/playlistAnalysis';
 import { duplicatePlaylist } from '../utils/playlistCopy';
 import { refreshTracks } from '../utils/trackRefresh';
 import { libraryErrorText } from '../utils/xmlLibrary';
@@ -52,6 +54,7 @@ import {
     Disc,
 } from 'lucide-react';
 import TrackTable from './TrackTable';
+import { askAnalysisDepth } from './analysisDepth';
 import { useContextMenu } from './shared/ContextMenu';
 import { playlistMenuItems, isRootNode } from './shared/viewMenus';
 import SoundCloudProgressModal from './SoundCloudProgressModal';
@@ -231,6 +234,39 @@ const PlaylistNode = ({
                         selectedId={selectedId}
                     />
                 ))}
+        </div>
+    );
+};
+
+// Its own component: a counted track must not render the tree and the table again.
+const PlaylistAnalysisBar = () => {
+    const run = useSyncExternalStore(playlistAnalysis.subscribe, playlistAnalysis.current);
+    if (!run) return null;
+    return (
+        <div data-playlist-analysis className="px-3 py-2 border-t border-white/5">
+            <div className="flex items-center gap-2 text-[11px] text-ink-secondary">
+                <span className="flex flex-1 min-w-0" role="status">
+                    <span className="truncate" title={run.name}>
+                        Analysing {run.name}
+                    </span>
+                    <span className="shrink-0 font-mono">
+                        : {run.done} of {run.total}
+                    </span>
+                </span>
+                <button
+                    onClick={playlistAnalysis.stop}
+                    className="shrink-0 text-amber2 hover:underline"
+                    title="Stop after the current track"
+                >
+                    Stop
+                </button>
+            </div>
+            <div className="mt-1.5 h-0.5 rounded bg-white/10 overflow-hidden">
+                <div
+                    className="h-full bg-amber2"
+                    style={{ width: `${(100 * run.done) / run.total}%` }}
+                />
+            </div>
         </div>
     );
 };
@@ -685,6 +721,16 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
     const buildPlaylistItems = (node) =>
         playlistMenuItems(node, {
             select: handleSelect,
+            // The analysis is written to master.db, which an XML library does not have.
+            analyze:
+                libraryStatus?.mode === 'live'
+                    ? (n) =>
+                          playlistAnalysis.start(n, {
+                              api,
+                              ask: askAnalysisDepth,
+                              notify: toast.addToast,
+                          })
+                    : undefined,
             editSmart: (n) => {
                 setSmartEditorEditing({ id: n.ID, name: n.Name, criteria: n.SmartList || {} });
                 setShowSmartEditor(true);
@@ -939,6 +985,7 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                             </button>
                         </div>
                     </div>
+                    <PlaylistAnalysisBar />
                 </div>
 
                 {/* Collection Node */}
