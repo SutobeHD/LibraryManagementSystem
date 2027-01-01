@@ -10169,6 +10169,15 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `test_bpm_travels_with_the_beat_grid()` — Panel: Beat Grids = 'Beat grid and BPM data', unticked ones keep the stick's values.
 - `test_a_library_edit_while_the_writers_run_is_no_stick_value()` — Review of PR #141, second round.
 - `test_live_rekordbox_xml_takes_the_kept_bpm_in_its_own_unit()` — Live rekordbox.xml reads master.db itself: the kept BPM comes from the overlay and
+- `old_stick()` — The rig after a normal sync with both library types by the app before
+- `test_an_old_rekordbox_xml_is_renewed_once()`
+- `test_changes_are_told_apart_in_the_run_that_renews_the_file()`
+- `test_runs_that_do_not_write_the_file_leave_its_format_old()`
+- `test_a_failed_or_cancelled_rewrite_is_tried_again()`
+- `test_the_format_of_a_newer_app_is_no_reason_and_stays()`
+- `test_a_missing_file_and_a_foreign_baseline_follow_their_own_rule()`
+- `test_a_stick_with_only_rekordbox_xml_gets_the_format()`
+- `test_an_unreadable_format_counts_as_old()`
 - `route()` — `/api/usb/sync` with the profile, the library and the engine's run stubbed.
 - `test_route_passes_the_panel_options_and_keeps_the_old_default()`
 - `test_route_refuses_unknown_options_before_any_run()`
