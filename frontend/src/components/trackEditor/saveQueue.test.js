@@ -256,6 +256,20 @@ test('queue: 422 and 500 stop with the text of the server until Retry or the nex
     }
 });
 
+test('queue: an edit made while a gone track is checked again is not lost with it', async () => {
+    const s = await editing();
+    let release;
+    s.server.open = new Promise((resolve) => (release = resolve));
+    await s.fail(httpError(404, 'track not found'));
+    s.queue.edit(LIB, '1', C);
+    release(LIB);
+    await tick();
+    assert.equal(s.calls.length, 2);
+    assert.equal(s.calls[1].body.items, C);
+    assert.deepEqual([s.entry().items, s.entry().lost, s.events], [C, false, []]);
+    assert.deepEqual(JSON.parse([...s.storage.data.values()][0]).items, C);
+});
+
 test('queue: a lost answer is recognised as our own edit', async () => {
     const s = await editing();
     await s.fail(new Error('timeout'));
@@ -456,6 +470,7 @@ test('queue: an edit of a track that left the library stays until it is discarde
     const s = await editing();
     await s.fail(httpError(404, 'track not found'));
     assert.equal(s.entry().status, 'stuck');
+    assert.deepEqual(s.queue.lost(LIB), [s.entry()]);
     assert.equal(s.storage.length, 1);
     s.queue.discard(LIB, '1');
     await tick();
