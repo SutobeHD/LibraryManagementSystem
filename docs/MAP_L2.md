@@ -2697,6 +2697,10 @@ restoreLibrary — put a restarted backend back into the UI's library mode and X
 - `watchLibraryRestore()` — Call before asking for the library status.
 - `restoreLibrary()` — @param {object} api axios instance @param {object} ui @param {string} ui.mode library mode of the U…
 
+### `frontend/src/api/scLoginOnClick.test.js`
+
+node --test frontend/src/api/scLoginOnClick.test.js The real api.js as the desktop app runs it (fake Tauri IPC, fake axios adapter): a dead…
+
 ### `frontend/src/api/scRefreshClassification.js`
 
 scRefreshClassification — what a failed `POST /api/soundcloud/refresh` means.
@@ -4051,6 +4055,21 @@ Local edits of the track table (rating, colour, BPM/Key) without the DOM: an id 
 ### `frontend/src/utils/rowOverrides.test.js`
 
 rowOverrides: an edit made in the table survives a batch rename / comment of the same row, a reload of the list still drops it.
+
+### `frontend/src/utils/scAccount.js`
+
+The state behind the SoundCloud account chip (main.jsx), apart from React and axios.
+
+- `SC_CHECKING()` — The state behind the SoundCloud account chip (main.jsx), apart from React and axios.
+- `SC_SIGNED_IN()`
+- `SC_SIGNED_OUT()`
+- `SC_LOGIN_EXPIRED()`
+- `SC_UNAVAILABLE()`
+- `createScAccount()` — @param {object} deps @param {() => Promise<object|undefined>} deps.fetchUser - the account, rejects…
+
+### `frontend/src/utils/scAccount.test.js`
+
+node --test frontend/src/utils/scAccount.test.js The chip against the real api.js: frontend/src/api/scLoginOnClick.test.js
 
 ### `frontend/src/utils/scDownloadTask.js`
 

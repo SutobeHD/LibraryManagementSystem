@@ -168,6 +168,7 @@
 | `frontend/src/api/qualityPages.js` | Offset paging for GET /api/quality/report: the route serves at most PAGE_MAX rows per request and answers 422… |
 | `frontend/src/api/qualityPages.test.js` | fetchRowPages: the quality view's "Show more" grew one request's `limit` past the route's PAGE_MAX = 2000 and… |
 | `frontend/src/api/restoreLibrary.js` | restoreLibrary — put a restarted backend back into the UI's library mode and XML file. |
+| `frontend/src/api/scLoginOnClick.test.js` | node --test frontend/src/api/scLoginOnClick.test.js The real api.js as the desktop app runs it (fake Tauri IP… |
 | `frontend/src/api/scRefreshClassification.js` | scRefreshClassification — what a failed `POST /api/soundcloud/refresh` means. |
 | `frontend/src/api/scRefreshClassification.test.js` | node --test frontend/src/api/scRefreshClassification.test.js Pure predicate — no DOM, no axios, no resolver n… |
 | `frontend/src/api/sessionRecovery.js` | sessionRecovery — carry on after the backend was restarted from outside the UI. |
@@ -348,6 +349,8 @@
 | `frontend/src/utils/renderRequest.test.js` | Behaves like the axios client: 30 ms default timeout, 0 = none. |
 | `frontend/src/utils/rowOverrides.js` | Local edits of the track table (rating, colour, BPM/Key) without the DOM: an id -> {base, fields, merged} map… |
 | `frontend/src/utils/rowOverrides.test.js` | rowOverrides: an edit made in the table survives a batch rename / comment of the same row, a reload of the li… |
+| `frontend/src/utils/scAccount.js` | The state behind the SoundCloud account chip (main.jsx), apart from React and axios. |
+| `frontend/src/utils/scAccount.test.js` | node --test frontend/src/utils/scAccount.test.js The chip against the real api.js: frontend/src/api/scLoginOn… |
 | `frontend/src/utils/scDownloadTask.js` | The single-track download of the SoundCloud view: which task it is, and when it is loaded. |
 | `frontend/src/utils/scDownloadTask.test.js` | node --test frontend/src/utils/scDownloadTask.test.js |
 | `frontend/src/utils/settingsEvents.js` | settingsEvents — app-wide notice that /api/settings was saved. |

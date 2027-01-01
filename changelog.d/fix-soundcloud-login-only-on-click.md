@@ -1,0 +1,4 @@
+- SoundCloud login:
+  - Fixed: the login window no longer opens by itself when the saved login has expired. It opens only when you click a login button.
+  - Fixed: the account chip keeps showing your account when SoundCloud is busy or not reachable, instead of "Not connected".
+  - Added: the account chip has a "Log in" button and says "Login expired" when you were signed in before.
