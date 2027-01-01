@@ -11,7 +11,8 @@
   :data:`JOBS` off the request thread (T6).
   A run notes the library it was made in and is only reverted there
   (:func:`made_in_another_library`); a job stops writing once another library is
-  opened (:class:`LibraryChanged`).
+  opened (:class:`LibraryChanged`). An import and a new library take over the file of
+  the old one: its runs then follow the backup copy (:func:`library_replaced`).
 * :func:`list_runs` — the fixer's own runs; the undo log is shared with the artist
   merge, so runs are told apart by their ``note`` kind.
 
@@ -24,6 +25,7 @@ import csv
 import io
 import json
 import logging
+import sqlite3
 import threading
 import time
 import uuid
@@ -31,6 +33,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from app.logging_utils import safe_error_message_str
@@ -318,8 +321,8 @@ class OpenLibrary:
     """The library in use at one moment.
 
     ``replaced``: how often an import or a new library took the place of the open one.
-    Both write the same file, so only this tells old from new; it counts from the start
-    of the app and is not part of ``key``, which is what a run notes.
+    Both write the same file, so only this tells a running job old from new. ``key`` is
+    what a run notes; :func:`library_replaced` moves it along with the old library.
     """
 
     key: str
@@ -328,6 +331,34 @@ class OpenLibrary:
 
 def open_library(db: Any) -> OpenLibrary:
     return OpenLibrary(f"{db.mode}:{library_key(db.library_path)}", db.replaced_count)
+
+
+def library_replaced(target: Path, kept: Path | None) -> None:
+    """The XML library in ``target`` was replaced; the old one is now in ``kept``.
+
+    Its runs are noted for ``kept`` from here on, or for no library when there is no copy.
+    Otherwise they would count as made in the new library, which can hold the same track
+    ids. Call it in the ``db_lock()`` hold that did the replacement. Never raises for a log
+    that cannot be written: the library is already replaced by then.
+    """
+    old = f"xml:{library_key(target)}"
+    new = f"xml:{library_key(kept)}" if kept is not None else f"gone:{library_key(target)}"
+    if not schema.db_exists():
+        return
+    try:
+        schema.init_db()
+        with schema._write_lock, schema._connect() as conn:
+            moved = []
+            for run in conn.execute("SELECT run_id, note FROM runs").fetchall():
+                note = run_note(dict(run)) or {}
+                if note.get("kind") == RUN_KIND and note.get("library") == old:
+                    moved.append((json.dumps({**note, "library": new}), run["run_id"]))
+            conn.executemany("UPDATE runs SET note = ? WHERE run_id = ?", moved)
+    except (sqlite3.Error, OSError) as e:
+        logger.error("op=metadata_fixer_library_replaced err=%s", safe_error_message_str(str(e)))
+        return
+    if moved:
+        logger.info("op=metadata_fixer_library_replaced runs=%d kept=%s", len(moved), bool(kept))
 
 
 def made_in_another_library(run: Mapping[str, Any], opened: OpenLibrary) -> bool:
@@ -355,8 +386,12 @@ class _BoundLibrary:
         self.refused = False
 
     def library_changed(self) -> bool:
-        self.refused = self.refused or open_library(self._db) != self._opened
-        return self.refused
+        # Locked: a load that fails names the new file until it has put the old one back.
+        from app.database import db_lock  # lazy, like applier._db_lock
+
+        with db_lock():
+            self.refused = self.refused or open_library(self._db) != self._opened
+            return self.refused
 
     def __getattr__(self, name: str) -> Any:
         found = getattr(self._db, name)
@@ -489,7 +524,8 @@ def run_revert(
     if bound.refused:
         raise LibraryChanged(
             f"Another library was opened. {reverted} changes were reverted in the first one, "
-            f"{left} are left. Open it again, then revert."
+            f"{left} are left. Open it again, then revert. If it was replaced, open its "
+            "backup file."
         )
     return {
         "run_id": run_id,

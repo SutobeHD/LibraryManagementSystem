@@ -1191,6 +1191,7 @@ def _replace_and_load_xml(src: BinaryIO, target_path: Path) -> Path | None:
             lambda: db.xml_db.load_error,
         )
         db.replaced_count += 1
+        fixer_service.library_replaced(target_path, backup)
         return backup
 
 
@@ -1647,11 +1648,13 @@ def metadata_fixer_revert(r: FixerRevertReq):
     """Replay one fixer run in reverse. Returns a job id.
 
     Only fixer runs: replaying an artist-merge run here would restore the wrong field.
-    Only in the library the run was made in: another one can hold the same track ids.
+    Only in the library the run was made in: another one can hold the same track ids. A
+    library replaced by an import or a new one lives on in its backup file.
     A field edited after the run is left as it is (counted as a conflict).
     """
     if not db.loaded:
         raise HTTPException(400, "Library not loaded")
+    opened = fixer_service.open_library(db)  # before the run: an import in between changes both
     run = None
     if fixer_log.db_exists():
         fixer_log.init_db()
@@ -1660,10 +1663,11 @@ def metadata_fixer_revert(r: FixerRevertReq):
         raise HTTPException(404, f"Unknown metadata-fixer run: {r.run_id}")
     if not fixer_service.is_fixer_run(run):
         raise HTTPException(400, f"Run {r.run_id} is not a metadata-fixer run")
-    opened = fixer_service.open_library(db)
     if fixer_service.made_in_another_library(run, opened):
         raise HTTPException(
-            409, "These names were fixed in another library. Open that library, then revert."
+            409,
+            "These names were fixed in another library. Open that library, then revert. "
+            "If it was replaced, open its backup file.",
         )
     _reject_while_rekordbox_runs("reverting track names")
     if _artist_job_lock.locked():
@@ -6224,7 +6228,9 @@ def create_new_lib(r: NewLibReq = Body(default=None)):
     """
     path = r.path if r else None
     try:
-        kept = db.create_new_library(path, replace=bool(r and r.replace))
+        with db_lock():
+            kept = db.create_new_library(path, replace=bool(r and r.replace))
+            fixer_service.library_replaced(db.xml_db.xml_path, kept)
         _import_waiting_files()
         return {
             "status": "success",

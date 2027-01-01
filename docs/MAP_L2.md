@@ -1454,6 +1454,7 @@ metadata_fixer.service — the route-facing half of the metadata fixer (T2 + T6)
 - `list_runs()` — The fixer's runs, newest first, with per-run change counts.
 - `OpenLibrary` — The library in use at one moment.
 - `open_library()`
+- `library_replaced()` — The XML library in ``target`` was replaced; the old one is now in ``kept``.
 - `made_in_another_library()` — True when ``run`` notes another library.
 - `LibraryChanged` — Another library was opened while a job wrote to the one it was started for.
 - `run_apply()` — Apply ``plan`` as one journalled run.
@@ -7949,6 +7950,13 @@ Metadata-fixer routes (T2 scan + CSV, T6 apply / revert / runs / jobs — app/ma
 - `test_apply_stops_when_another_library_opens_halfway()`
 - `test_revert_stops_when_another_library_opens_halfway()` — The file of the track already put back gets its tags back too; the rest waits.
 - `test_xml_rows_with_only_a_lower_case_id_are_scanned_fixed_and_reverted()`
+- `real()` — A real XML library, opened from ``rekordbox.xml`` in an empty folder.
+- `test_a_replaced_library_is_reverted_in_its_backup_file_only()`
+- `test_a_second_import_leaves_the_run_with_the_first_backup()`
+- `test_a_library_deleted_by_hand_is_not_the_new_one_at_its_place()`
+- `test_an_import_that_fails_keeps_the_run_with_the_open_library()`
+- `test_an_import_goes_through_when_the_undo_log_cannot_be_written()`
+- `test_a_load_that_fails_meanwhile_does_not_end_a_job()` — A failed load names the new file for a moment; it puts the old one back in its lock.
 
 ### `tests/test_metadata_fixer_schema.py`
 

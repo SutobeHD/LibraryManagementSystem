@@ -14,15 +14,18 @@ file asserts the HTTP contract on top of them:
 * a run is only reverted in the library it was made in, also when another one is opened
   while the job runs.
 
-``main.db`` is a fake library, tag writes are stubbed, the undo log is a throwaway file.
+``main.db`` is a fake library (a real one on small XML files where an import takes part), tag
+writes are stubbed, the undo log is a throwaway file.
 """
 
 from __future__ import annotations
 
 import asyncio
+import io
+import sqlite3
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -32,9 +35,11 @@ import httpx
 import pytest
 
 from app import main
+from app.database import RekordboxDB, db_lock
 from app.main import app
 from app.metadata_fixer import applier, service
 from app.metadata_fixer import schema as fixer_log
+from app.xml_upload import InvalidLibraryXml
 from tests.conftest import TEST_SESSION_TOKEN
 
 _LOOP: asyncio.AbstractEventLoop | None = None
@@ -667,3 +672,122 @@ def test_xml_rows_with_only_a_lower_case_id_are_scanned_fixed_and_reverted(libra
     undone = _wait(res.json()["data"]["job_id"])["result"]
     assert undone["reverted"] == 2 and undone["left"] == 0
     assert {tid: (t["Title"], t["Artist"]) for tid, t in library.tracks.items()} == ROWS
+
+
+# ------------------------------------------- the right library: real XML files, real loads
+
+
+def _xml(*titles: str) -> bytes:
+    tracks = "".join(
+        f'<TRACK TrackID="{i}" Name="{t}" Artist="A" Location="file://localhost/C:/m/{i}.mp3"/>'
+        for i, t in enumerate(titles, start=1)
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?><DJ_PLAYLISTS Version="1.0.0">'
+        f'<COLLECTION Entries="{len(titles)}">{tracks}</COLLECTION>'
+        '<PLAYLISTS><NODE Type="0" Name="ROOT" Count="0"/></PLAYLISTS></DJ_PLAYLISTS>'
+    ).encode()
+
+
+@pytest.fixture
+def real(monkeypatch, tmp_path) -> Iterator[RekordboxDB]:
+    """A real XML library, opened from ``rekordbox.xml`` in an empty folder."""
+    monkeypatch.chdir(tmp_path)
+    Path("rekordbox.xml").write_bytes(_xml("01 - Intro", "02 - Outro"))
+    db = RekordboxDB()
+    db.mode = "xml"
+    assert db.load_library("rekordbox.xml")
+    monkeypatch.setattr(main, "db", db)
+    monkeypatch.setattr(main, "_import_waiting_files", lambda: None)
+    yield db
+    db.xml_db.flush()
+
+
+def _import(data: bytes) -> None:
+    main._replace_and_load_xml(io.BytesIO(data), Path("rekordbox.xml"))
+
+
+def _new_library(_data: bytes) -> None:
+    res = _request("POST", "/api/library/new", json={"replace": True})
+    assert res.json()["status"] == "success", res.text
+
+
+def _titles(db: RekordboxDB) -> list[str]:
+    return [t["Title"] for t in db.get_all_tracks()]
+
+
+@pytest.mark.parametrize("replace", [_import, _new_library], ids=["import", "new library"])
+def test_a_replaced_library_is_reverted_in_its_backup_file_only(real, replace) -> None:
+    run_id = _apply(real, "1", "2")["result"]["run_id"]
+    assert _titles(real) == ["Intro", "Outro"]
+    replace(_xml("Intro", "Outro"))  # the new library holds exactly what the fixer wrote
+    now = _titles(real)
+
+    res = _revert(run_id)
+    assert res.status_code == 409, res.text
+    assert "backup" in res.json()["detail"]
+    assert "rekordbox" not in res.json()["detail"].lower()
+    assert _titles(real) == now
+
+    (backup,) = Path().glob("rekordbox.backup-*.xml")
+    assert real.load_library(str(backup))
+    assert _wait(_revert(run_id).json()["data"]["job_id"])["result"]["left"] == 0
+    assert _titles(real) == ["01 - Intro", "02 - Outro"]
+
+
+def test_a_second_import_leaves_the_run_with_the_first_backup(real) -> None:
+    run_id = _apply(real, "1")["result"]["run_id"]
+    _import(_xml("Intro"))
+    (first,) = Path().glob("rekordbox.backup-*.xml")
+    _import(_xml("Intro"))
+    assert _revert(run_id).status_code == 409
+    assert real.load_library(str(first))
+    assert _revert(run_id).status_code == 200
+
+
+def test_a_library_deleted_by_hand_is_not_the_new_one_at_its_place(real) -> None:
+    run_id = _apply(real, "1")["result"]["run_id"]
+    assert real.xml_db.flush()
+    Path("rekordbox.xml").unlink()
+    _import(_xml("Intro"))
+    assert _revert(run_id).status_code == 409
+    assert _titles(real) == ["Intro"]
+
+
+def test_an_import_that_fails_keeps_the_run_with_the_open_library(real, monkeypatch) -> None:
+    run_id = _apply(real, "1")["result"]["run_id"]
+    with monkeypatch.context() as m:
+        m.setattr(real, "load_library", lambda *_a: False)
+        with pytest.raises(InvalidLibraryXml):
+            _import(_xml("Intro"))
+    res = _revert(run_id)
+    assert res.status_code == 200, res.text
+    assert _wait(res.json()["data"]["job_id"])["result"]["left"] == 0
+    assert _titles(real)[0] == "01 - Intro"
+
+
+def test_an_import_goes_through_when_the_undo_log_cannot_be_written(real, monkeypatch) -> None:
+    _apply(real, "1")
+
+    def broken() -> Any:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    with monkeypatch.context() as m:
+        m.setattr(fixer_log, "_connect", broken)
+        _import(_xml("Other"))
+    assert _titles(real) == ["Other"]
+
+
+def test_a_load_that_fails_meanwhile_does_not_end_a_job(real) -> None:
+    """A failed load names the new file for a moment; it puts the old one back in its lock."""
+    bound = service._BoundLibrary(real, service.open_library(real))
+    own = real.xml_db._xml_path
+    asked = threading.Thread(target=bound.library_changed)
+    with db_lock():
+        real.xml_db._xml_path = Path("other.xml")
+        asked.start()
+        asked.join(0.2)
+        real.xml_db._xml_path = own
+    asked.join(5)
+    assert not asked.is_alive()
+    assert bound.refused is False
