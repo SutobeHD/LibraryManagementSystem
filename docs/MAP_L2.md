@@ -2224,6 +2224,8 @@ Play history a player recorded on a stick, kept across a re-sync.
 - `clear_playlists()` — Delete every playlist of the stick DB so the sync can write them anew.
 - `drop_entries()` — Delete the plays of tracks that leave the stick; return the counts.
 - `load_stick_tracks()` — Stick path per library track id, as the last OneLibrary write left them.
+- `load_earlier_tracks()` — Stick path per id of tracks that were on the stick before the last sync, not in it.
+- `files_left_out()` — Remembered stick paths of the library's tracks that are not part of this sync.
 - `save_stick_tracks()` — Record the stick path per library track id after a OneLibrary write.
 
 ### `app/usb_manager.py`
@@ -2362,6 +2364,7 @@ USB OneLibrary writer — uses rbox.OneLibrary to build PIONEER/rekordbox/export
 - `TrackNames` — Which track keeps the plain file name when several ask for one stick path.
 - `  TrackNames.dest()` — The path of this track, `raw` when it shares it with nobody.
 - `  TrackNames.is_shared()` — True when the file name alone does not tell this track from another one.
+- `  TrackNames.files_left_out()` — Stick paths of library tracks outside this sync, for `relocate_audio_files`.
 - `  TrackNames.settle()` — Decide for `(track id, PC file, asked path)` of every library track.
 - `  TrackNames.stay()` — For a sync that copies no audio: a track without a file of its own keeps the
 - `relocate_audio_files()` — Move audio already on the stick to its new destination instead of re-copying it.
@@ -9945,6 +9948,11 @@ Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary wr
 - `test_plays_of_leaving_tracks_are_dropped_and_counted()`
 - `test_lists_are_found_by_id_when_one_row_breaks_the_list_call()`
 - `test_stick_tracks_belong_to_one_library()`
+- `test_tracks_of_earlier_syncs_are_remembered_while_their_file_is_there()`
+- `test_paths_not_read_back_leave_nothing_to_remember()` — Whose file is whose is not known then: the old paths could name another track's.
+- `test_only_files_inside_contents_are_remembered()`
+- `test_broken_earlier_counts_as_none()` — `None`: a file of an older version has no such key.
+- `test_last_sync_overrules_earlier_ones_in_a_changed_file()`
 - `test_set_aside_keeps_every_old_database_with_its_wal()`
 - `onelib()`
 - `no_analysis()`
@@ -9958,6 +9966,7 @@ Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary wr
 - `test_album_of_a_renamed_artist_names_the_new_one()`
 - `test_failed_write_keeps_the_row_and_its_plays()` — A played track whose new file cannot be copied (full stick) has not left the stick.
 - `test_unreachable_pc_files_keep_what_the_stick_has()` — Music drive switched off: the files, covers and plays on the stick stay, and the
+- `test_track_of_an_earlier_sync_gets_its_file_on_a_kept_stick_db()` — The stick DB stays because of the plays of another track; this one left it before.
 - `test_plays_only_of_tracks_that_left_rebuild_from_template()`
 - `test_cover_of_a_track_that_left_is_not_named_any_more()`
 - `test_playlists_not_cleared_rebuilds_and_warns()`
@@ -10178,6 +10187,19 @@ A track whose PC file is out of reach keeps the file the last sync put on the st
 - `test_offline_tracks_keep_path_cover_and_file_fields_over_two_syncs()`
 - `test_offline_track_renamed_in_the_library_keeps_its_old_file()`
 - `test_folder_of_an_offline_file_is_not_restyled()`
+- `test_playlist_of_an_earlier_sync_plays_without_the_pc_files()`
+- `test_reachable_track_does_not_ask_for_its_earlier_path()`
+- `test_earlier_paths_that_do_not_count_give_an_empty_one()`
+- `test_earlier_paths_need_the_same_library_and_the_key()` — For "lib" the file is as an older version writes it: without `earlier`.
+- `test_earlier_file_another_track_of_this_sync_uses_is_not_used_twice()` — Two earlier entries name one file, and a reachable track asks for a third one's.
+- `test_earlier_tracks_keep_path_and_embedded_cover_on_a_kept_stick_db()` — A played track keeps the stick's own database; the cover is in the file on the stick.
+- `test_earlier_path_of_a_kept_row_is_not_used_twice()` — The track file does not know the row's track, whose PC file is out of reach too.
+- `test_paths_that_cannot_be_read_back_forget_the_earlier_files()`
+- `test_twin_does_not_take_the_file_of_a_track_outside_the_sync()`
+- `test_renamed_track_that_comes_back_moves_its_own_file_not_the_twins()`
+- `test_twin_does_not_take_the_file_after_an_xml_library_got_new_ids()`
+- `test_renamed_track_with_a_new_id_moves_its_own_file_not_the_twins()`
+- `test_file_of_a_track_deleted_from_the_library_moves_to_its_new_entry()` — Imported again under another artist: moved as before, not a second copy.
 - `test_file_missing_on_the_stick_too_gives_an_empty_path()`
 - `test_paths_recorded_for_another_library_are_not_used()`
 - `test_recorded_paths_outside_contents_are_ignored()`
@@ -10293,6 +10315,8 @@ Tests for the USB relocation pass (`app/usb_one_library.py`).
 - `  TestPlannedDest.test_fallback_uses_the_pioneer_layout()`
 - `TestLegacySyncWiring`
 - `  TestLegacySyncWiring.test_relocate_before_copy_reports_a_move()`
+- `  TestLegacySyncWiring.test_file_of_a_track_outside_the_sync_stays()` — Track 1 is not in this sync, track 2 has the same bytes and file name.
+- `  TestLegacySyncWiring.test_file_of_a_track_outside_the_sync_stays_with_new_xml_ids()` — The XML library has other ids than the track file on the stick.
 - `  TestLegacySyncWiring.test_relocate_before_copy_is_silent_when_nothing_moves()`
 - `  TestLegacySyncWiring.test_streaming_pseudo_path_rule()`
 - `  TestLegacySyncWiring.test_streaming_pseudo_paths_are_ignored()`
@@ -10317,6 +10341,7 @@ Tests for the USB relocation pass (`app/usb_one_library.py`).
 - `  TestSlotPruning.test_a_failed_slot_does_not_delete_a_populated_row()`
 - `TestLegacyStickFileName` — The legacy rekordbox.xml pass names the stick file like the OneLibrary pass.
 - `  TestLegacyStickFileName.legacy()`
+- `  TestLegacyStickFileName.test_file_of_a_track_outside_the_playlist_stays()` — Track 1 is not in the playlist, track 2 has the same bytes and file name.
 - `  TestLegacyStickFileName.test_a_case_only_lag_does_not_rename_the_stick_file()`
 - `  TestLegacyStickFileName.test_a_stale_name_does_not_put_a_second_copy_on_the_stick()`
 - `  TestLegacyStickFileName.test_file_name_l_is_only_the_fallback()`

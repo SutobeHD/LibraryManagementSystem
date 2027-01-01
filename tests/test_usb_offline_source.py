@@ -240,6 +240,258 @@ def test_folder_of_an_offline_file_is_not_restyled(tmp_path, lib):
     assert paths == {"boys noize"} == {p.name for p in (stick / "Contents").iterdir()}
 
 
+def _playlist_a_then_b(source, stick: Path) -> tuple[list[dict], list[dict], dict[str, dict]]:
+    """Sync "A" (first half), then only "B": the tracks of both and the rows of A's sync."""
+    half = len(source.tracks) // 2
+    a, b = source.tracks[:half], source.tracks[half:]
+    source.playlists = [
+        {"id": n, "name": n, "parent_id": "ROOT", "type": "1", "track_ids": [t["id"] for t in ts]}
+        for n, ts in (("A", a), ("B", b))
+    ]
+    _sync(stick, source, playlist_filter=["A"])
+    first = _rows(stick)
+    assert set(first) == {t["title"] for t in a}
+    _sync(stick, source, playlist_filter=["B"])
+    assert set(_rows(stick)) == {t["title"] for t in b}
+    return a, b, first
+
+
+def test_playlist_of_an_earlier_sync_plays_without_the_pc_files(tmp_path, lib):
+    source, stick = lib(20), tmp_path / "stick"
+    a, b, first = _playlist_a_then_b(source, stick)
+    _hide(*a)
+    for _ in range(2):
+        message = _sync(stick, source, playlist_filter=["A"])
+        assert "10 tracks, 10 of them with the file already on the stick" in message
+        assert _rows(stick) == first
+        assert all((stick / r["path"].lstrip("/")).is_file() for r in first.values())
+        assert set(_recorded(stick)["tracks"]) == {t["id"] for t in a}
+        assert set(_recorded(stick)["earlier"]) == {t["id"] for t in b}
+
+
+def test_reachable_track_does_not_ask_for_its_earlier_path(tmp_path, lib):
+    source, stick = lib(2), tmp_path / "stick"
+    (track,), _b, first = _playlist_a_then_b(source, stick)
+    old = stick / first[track["title"]]["path"].lstrip("/")
+    track["artist"] = "Renamed"
+    assert "already on the stick" not in _sync(stick, source, playlist_filter=["A"])
+    assert _rows(stick)[track["title"]]["path"] == f"/Contents/Renamed/{track['title']}/{old.name}"
+    assert not old.exists()  # moved, as for any renamed track
+
+
+def test_earlier_paths_that_do_not_count_give_an_empty_one(tmp_path, lib):
+    source, stick = lib(12), tmp_path / "stick"
+    a, b, first = _playlist_a_then_b(source, stick)
+    fine, deleted, forgotten, outside, dots, owned = a
+    _hide(*a)
+    data = _recorded(stick)
+    earlier = data["earlier"]
+    (stick / earlier[deleted["id"]].lstrip("/")).unlink()
+    del earlier[forgotten["id"]]
+    _put(stick / "PIONEER" / "x.mp3", b"x")
+    earlier[outside["id"]] = "/PIONEER/x.mp3"
+    earlier[dots["id"]] = earlier[dots["id"]].replace("/Contents/", "/Contents/x/../")
+    earlier[owned["id"]] = data["tracks"][b[0]["id"]].upper()
+    _put(stick / "PIONEER" / usb_history.STICK_TRACKS_NAME, json.dumps(data).encode())
+
+    assert "6 tracks, 1 of them" in _sync(stick, source, playlist_filter=["A"])
+    rows = _rows(stick)
+    assert rows.pop(fine["title"]) == first[fine["title"]]
+    assert [r["path"] for r in rows.values()] == [""] * 5
+
+
+@pytest.mark.parametrize("library", ["other", "lib"])
+def test_earlier_paths_need_the_same_library_and_the_key(tmp_path, lib, library):
+    """For "lib" the file is as an older version writes it: without `earlier`."""
+    source, stick = lib(2), tmp_path / "stick"
+    (track,), _b, _first = _playlist_a_then_b(source, stick)
+    _hide(track)
+    if library == "lib":
+        data = _recorded(stick)
+        del data["earlier"]
+        _put(stick / "PIONEER" / usb_history.STICK_TRACKS_NAME, json.dumps(data).encode())
+    message = _sync(stick, source, library=library, playlist_filter=["A"])
+    assert "already on the stick" not in message
+    assert _rows(stick)[track["title"]]["path"] == ""
+
+
+def test_earlier_file_another_track_of_this_sync_uses_is_not_used_twice(tmp_path, lib):
+    """Two earlier entries name one file, and a reachable track asks for a third one's."""
+    source, stick = lib(8), tmp_path / "stick"
+    a, b, first = _playlist_a_then_b(source, stick)
+    keeps, second, third, _fourth = a
+    online = b[0]
+    _hide(*a)
+    data = _recorded(stick)
+    data["earlier"][second["id"]] = data["earlier"][keeps["id"]].upper()
+    _put(stick / "PIONEER" / usb_history.STICK_TRACKS_NAME, json.dumps(data).encode())
+    online.update(artist=third["artist"], title=third["title"].upper())
+    third["artist"] = "Renamed since"
+    other_drive = tmp_path / "other drive"
+    other_drive.mkdir()
+    online["path"] = str(Path(online["path"]).rename(other_drive / Path(third["path"]).name))
+
+    _sync(stick, source, playlist_filter=["A", "B"])
+    rows = _rows(stick)
+    assert rows[keeps["title"]]["path"] == first[keeps["title"]]["path"]
+    assert rows[second["title"]]["path"] == rows[third["title"]]["path"] == ""
+    assert rows[online["title"]]["path"].casefold() == first[third["title"]]["path"].casefold()
+
+
+def test_earlier_tracks_keep_path_and_embedded_cover_on_a_kept_stick_db(tmp_path, lib, monkeypatch):
+    """A played track keeps the stick's own database; the cover is in the file on the stick."""
+    from tests.test_usb_history import _played
+
+    source, stick = lib(4), tmp_path / "stick"
+    a, b, first = _playlist_a_then_b(source, stick)
+    both = {**first, **_rows(stick)}
+    assert all(r["cover"] for r in both.values())
+    _hide(*a)
+    _played(monkeypatch, {b[0]["title"]: 2})
+    message = _sync(stick, source, playlist_filter=["A", "B"])
+    assert "4 tracks, 2 of them with the file already on the stick" in message
+    assert "player history" in message
+    assert _rows(stick) == both
+
+
+def test_earlier_path_of_a_kept_row_is_not_used_twice(tmp_path, lib, monkeypatch):
+    """The track file does not know the row's track, whose PC file is out of reach too."""
+    from tests.test_usb_history import _played
+
+    source, stick = lib(4), tmp_path / "stick"
+    a, b, _first = _playlist_a_then_b(source, stick)
+    row, played = b
+    before = _rows(stick)
+    _hide(a[0], row)
+    data = _recorded(stick)
+    data["earlier"] = {a[0]["id"]: data["tracks"].pop(row["id"])}
+    _put(stick / "PIONEER" / usb_history.STICK_TRACKS_NAME, json.dumps(data).encode())
+    _played(monkeypatch, {played["title"]: 2})
+    assert "player history" in _sync(stick, source, playlist_filter=["A", "B"])
+    rows = _rows(stick)
+    assert rows[row["title"]] == before[row["title"]]
+    assert rows[a[0]["title"]]["path"] == ""
+
+
+def test_paths_that_cannot_be_read_back_forget_the_earlier_files(tmp_path, lib, monkeypatch):
+    source, stick = lib(2), tmp_path / "stick"
+    (track,), _b, _first = _playlist_a_then_b(source, stick)
+    assert set(_recorded(stick)["earlier"]) == {track["id"]}
+
+    class Unreadable:
+        def get_contents(self):
+            raise RuntimeError("Diesel error: Unexpected null for non-null column")
+
+    writer = usb_one_library.OneLibraryUsbWriter
+    read_back = writer._stick_tracks
+    with monkeypatch.context() as broken:
+        broken.setattr(
+            writer, "_stick_tracks", staticmethod(lambda _db, ids: read_back(Unreadable(), ids))
+        )
+        _sync(stick, source, playlist_filter=["B"])
+    assert _recorded(stick)["tracks"] == _recorded(stick)["earlier"] == {}
+
+
+def _twins(source, stick: Path) -> tuple[dict, dict, dict[str, dict]]:
+    """Two entries with their own PC file, same bytes and name; synced, then only "C" is."""
+    a, twin, other = source.tracks
+    pc = Path(twin["path"]).parent.parent / "twin" / Path(a["path"]).name
+    Path(twin["path"]).unlink()
+    twin["path"] = str(_put(pc, Path(a["path"]).read_bytes()))
+    source.playlists = [
+        {"id": n, "name": n, "parent_id": "ROOT", "type": "1", "track_ids": [t["id"] for t in ts]}
+        for n, ts in (("A", [a]), ("Twin", [twin]), ("Both", [a, twin]), ("C", [other]))
+    ]
+    _sync(stick, source, playlist_filter=["Both"])
+    first = _rows(stick)
+    _sync(stick, source, playlist_filter=["C"])
+    return a, twin, first
+
+
+@pytest.mark.parametrize("mode", ["live", "xml"])
+@pytest.mark.parametrize("own_copy", [True, False], ids=["twin has its copy", "twin has none"])
+def test_twin_does_not_take_the_file_of_a_track_outside_the_sync(tmp_path, lib, mode, own_copy):
+    source, stick = lib(3, mode), tmp_path / "stick"
+    a, twin, first = _twins(source, stick)
+    if not own_copy:
+        (stick / first[twin["title"]]["path"].lstrip("/")).unlink()
+
+    _sync(stick, source, playlist_filter=["Twin"])
+    assert _rows(stick)[twin["title"]]["path"] == first[twin["title"]]["path"]
+    assert all((stick / r["path"].lstrip("/")).is_file() for r in first.values())
+
+    _hide(a, twin)
+    assert "2 tracks, 2 of them" in _sync(stick, source, playlist_filter=["Both"])
+    assert _rows(stick) == first
+
+
+@pytest.mark.parametrize("mode", ["live", "xml"])
+def test_renamed_track_that_comes_back_moves_its_own_file_not_the_twins(tmp_path, lib, mode):
+    source, stick = lib(3, mode), tmp_path / "stick"
+    a, twin, first = _twins(source, stick)
+    old_twin, old_a = (stick / first[t["title"]]["path"].lstrip("/") for t in (twin, a))
+    # Without a rule the first path in the alphabet goes: that is the other one's.
+    assert str(old_a) < str(old_twin)
+    twin.update(artist="Renamed", title="New")
+
+    _sync(stick, source, playlist_filter=["Twin"])
+    assert _rows(stick)["New"]["path"] == f"/Contents/Renamed/New/{old_twin.name}"
+    assert old_a.is_file() and not old_twin.exists()
+
+
+def _new_ids(source, ids: list[str]) -> None:
+    """The XML library comes back with other track ids."""
+    new = dict(zip((t["id"] for t in source.tracks), ids, strict=True))
+    for t in source.tracks:
+        t["id"] = new[t["id"]]
+    for p in source.playlists:
+        p["track_ids"] = [new[tid] for tid in p["track_ids"]]
+
+
+@pytest.mark.parametrize("own_copy", [True, False], ids=["twin has its copy", "twin has none"])
+@pytest.mark.parametrize("reused", [True, False], ids=["ids swapped", "new ids"])
+def test_twin_does_not_take_the_file_after_an_xml_library_got_new_ids(
+    tmp_path, lib, own_copy, reused
+):
+    source, stick = lib(3, "xml"), tmp_path / "stick"
+    a, twin, first = _twins(source, stick)
+    if not own_copy:
+        (stick / first[twin["title"]]["path"].lstrip("/")).unlink()
+    _new_ids(source, [twin["id"], a["id"], "903"] if reused else ["901", "902", "903"])
+
+    for _ in range(2):  # the first one can drop the old entry from the track file
+        _sync(stick, source, playlist_filter=["Twin"])
+        assert _rows(stick)[twin["title"]]["path"] == first[twin["title"]]["path"]
+        assert all((stick / r["path"].lstrip("/")).is_file() for r in first.values())
+
+
+def test_renamed_track_with_a_new_id_moves_its_own_file_not_the_twins(tmp_path, lib):
+    source, stick = lib(3, "xml"), tmp_path / "stick"
+    a, twin, first = _twins(source, stick)
+    old_twin, old_a = (stick / first[t["title"]]["path"].lstrip("/") for t in (twin, a))
+    assert str(old_a) < str(old_twin)
+    _new_ids(source, ["901", "902", "903"])
+    twin.update(artist="Renamed", title="New")
+
+    _sync(stick, source, playlist_filter=["Twin"])
+    assert _rows(stick)["New"]["path"] == f"/Contents/Renamed/New/{old_twin.name}"
+    assert old_a.is_file() and not old_twin.exists()
+
+
+def test_file_of_a_track_deleted_from_the_library_moves_to_its_new_entry(tmp_path, lib):
+    """Imported again under another artist: moved as before, not a second copy."""
+    source, stick = lib(3), tmp_path / "stick"
+    a, twin, first = _twins(source, stick)
+    (stick / first[twin["title"]]["path"].lstrip("/")).unlink()
+    source.tracks.remove(a)
+    source.playlists = [p for p in source.playlists if p["id"] == "Twin"]
+    twin.update(id="5000", artist="Renamed")
+    source.playlists[0]["track_ids"] = ["5000"]
+
+    _sync(stick, source, playlist_filter=["Twin"])
+    assert not (stick / first[a["title"]]["path"].lstrip("/")).exists()
+
+
 def test_file_missing_on_the_stick_too_gives_an_empty_path(tmp_path, lib):
     source, stick = lib(2), tmp_path / "stick"
     _sync(stick, source)

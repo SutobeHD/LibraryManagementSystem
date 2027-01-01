@@ -842,6 +842,8 @@ class TrackNames:
         # The same keys -> the asked path as it was spelled.
         self._asked: dict[tuple[str, str], Path] = {}
         self._shared: set[str] = set()
+        # Every track of the last `settle()` -> the path it asked for.
+        self._library: dict[str, Path] = {}
 
     def dest(self, track_id: Any, raw: Path) -> Path:
         """The path of this track, `raw` when it shares it with nobody."""
@@ -851,6 +853,23 @@ class TrackNames:
         """True when the file name alone does not tell this track from another one."""
         return str(track_id) in self._shared
 
+    def files_left_out(self, everyone: Iterable[Any], synced: Iterable[Any]) -> list[str]:
+        """Stick paths of library tracks outside this sync, for `relocate_audio_files`.
+
+        `usb_history.files_left_out` knows them by track id. An XML library can come back
+        with other ids, so there the path a track of the last `settle()` leads to counts too.
+        """
+        ids = {str(tid) for tid in synced}
+        pioneer = self.contents.parent / "PIONEER"
+        paths = usb_history.files_left_out(pioneer, self.library_id, everyone, ids)
+        if not self.stable_ids:
+            paths += [
+                "/" + self.dest(tid, raw).relative_to(self.contents.parent).as_posix()
+                for tid, raw in self._library.items()
+                if tid not in ids
+            ]
+        return paths
+
     def settle(
         self, tracks: Iterable[tuple[Any, str, Path]], planned: Collection[str] | None = None
     ) -> None:
@@ -859,8 +878,10 @@ class TrackNames:
         `planned`: the ids this sync writes, None for all of them.
         """
         groups: dict[str, list[tuple[str, str, Path]]] = {}
+        self._library = {}
         for tid, source, raw in tracks:
             if source and self.contents in Path(raw).parents:
+                self._library[str(tid)] = Path(raw)
                 key = usb_history.path_key(str(raw))
                 groups.setdefault(key, []).append((str(tid), str(source), Path(raw)))
         last: dict[str, str] = {}
@@ -1069,6 +1090,7 @@ def relocate_audio_files(
     *,
     contents_dir: str | Path | None = None,
     names: FolderNames | None = None,
+    left_out: Iterable[str] = (),
 ) -> dict[str, Any]:
     """Move audio already on the stick to its new destination instead of re-copying it.
 
@@ -1087,6 +1109,9 @@ def relocate_audio_files(
     `names` is the sync's `FolderNames`. A file it holds for a backup is neither moved
     nor deleted; the track gets that path instead, so ask `names.apply()` again after
     this pass.
+
+    `left_out`: stick paths of tracks that are not in this plan but still count on their
+    file (`TrackNames.files_left_out`). Such a file is neither moved nor deleted.
 
     Report keys: `relocated`, `copied` (copy-and-verify fallback), `skipped`,
     `collisions`, `errors`, `bytes_moved`, `bytes_copied`, `duplicates_removed`,
@@ -1121,6 +1146,13 @@ def relocate_audio_files(
         names = FolderNames(contents)
     planned_dests = Counter(usb_history.path_key(str(d)) for _, d in entries)
     recorded = _recorded_files(root)
+    # A path this plan writes to itself is guarded by `planned_dests`.
+    others = {usb_history.path_key(str(root / p.lstrip("/"))) for p in left_out}
+    if others := others - planned_dests.keys():
+        index = {
+            name: [p for p in paths if usb_history.path_key(str(p)) not in others]
+            for name, paths in index.items()
+        }
     touched: set[Path] = set()
     for src, dest in entries:
         try:
@@ -1582,9 +1614,17 @@ class OneLibraryUsbWriter:
         # Stage 1b — relocation. An artist rename (merge) changes only where a
         # track belongs, so move what is already on the stick before the copy
         # phase decides it is missing and rewrites gigabytes.
-        # Track index -> file of the last sync, for a PC file out of reach (template only).
+        # Track index -> file on the stick, for a PC file out of reach: the one of the last
+        # sync (template only), else the one of an earlier sync.
         offline: dict[int, Path] = {}
         if audio_copy:
+            earlier_paths = (
+                usb_history.load_earlier_tracks(self.pioneer, self._library_id)
+                if self._library_id
+                else {}
+            )
+            before: dict[int, Path] = {}  # like `offline`, only from `earlier_paths`
+            kept_rows: dict[int, Path] = {}  # files of the rows a kept stick DB goes on with
             raw: list[tuple[Path, Path]] = []
             online: list[int] = []  # track index per `raw` entry
             for i, t in enumerate(all_tracks[:slot_count]):
@@ -1594,24 +1634,39 @@ class OneLibraryUsbWriter:
                 if _exists_safe(p):
                     raw.append((p, self._raw_dest(t, p)))
                     online.append(i)
-                elif plan is None:
-                    known = self._known_stick_file(
-                        known_paths.get(str(t.get("id")), ""), t, p, source
-                    )
+                    continue
+                slot = placeholders[i]
+                if plan is not None and slot is not None and self._row_file_on_stick(slot, plan):
+                    kept_rows[i] = self._on_stick(slot.path)
+                    continue
+                tid = str(t.get("id"))
+                if plan is None and tid in known_paths:
+                    known = self._known_stick_file(known_paths[tid], t, p, source)
                     if known is not None:
                         offline[i] = known
+                elif tid in earlier_paths:
+                    known = self._known_stick_file(earlier_paths[tid], t, p, source)
+                    if known is not None:
+                        before[i] = known
+            offline.update(before)  # behind the last sync's: the first one keeps a file
             # One spelling per case-folded folder before anything moves or copies. A
             # folder that holds an offline track's file keeps the one it has.
             self._names.settle([*(d for _, d in raw), *offline.values()])
             planned: list[tuple[Path | None, Path]] = [(p, self._names.apply(d)) for p, d in raw]
             offline = self._own_files(
                 offline,
-                dict(zip(online, (d for _, d in planned), strict=True)),
+                {**dict(zip(online, (d for _, d in planned), strict=True)), **kept_rows},
                 [known_paths.get(str(t.get("id")), "") for t in all_tracks],
             )
             planned += [(None, d) for d in offline.values()]
             reloc = relocate_audio_files(
-                self.usb_root, planned, contents_dir=self.music_dir, names=self._names
+                self.usb_root,
+                planned,
+                contents_dir=self.music_dir,
+                names=self._names,
+                left_out=self._track_names.files_left_out(
+                    (t.get("id") for t in library), (t.get("id") for t in all_tracks)
+                ),
             )
             if any(reloc[k] for k in ("relocated", "copied", "collisions", "errors")):
                 yield {
@@ -1694,7 +1749,7 @@ class OneLibraryUsbWriter:
                     audio_on_stick = self._on_stick(slot.path)
                     no_pc_file += 1
                 elif i in offline and _exists_safe(offline[i]):
-                    # The same on a template rebuild, from the paths of the last sync.
+                    # The same without a row of its own, from the paths the stick remembers.
                     audio_on_stick = offline[i]
                     usb_rel_path = self._usb_rel(audio_on_stick)
                     no_pc_file += 1
@@ -1753,7 +1808,7 @@ class OneLibraryUsbWriter:
                 # FK stays valid in case the user-data overlay shifts image_id.
                 art_id: int | None = None
                 art_src = src_path if _exists_safe(src_path) else None
-                if art_src is None and plan is None:
+                if art_src is None and (plan is None or i in offline):
                     # A template slot's image id may have shown another track's cover
                     # last time: made anew, from the library or the file on the stick.
                     art_src = audio_on_stick
@@ -1918,7 +1973,7 @@ class OneLibraryUsbWriter:
                     logger.debug("[OneLibrary] couldn't remove stale PDB %s: %s", stale, exc)
             logger.info("[OneLibrary] PDB write disabled (write_pdb=False) — OneLibrary-only sync")
 
-        stick_tracks = self._stick_tracks(db, content_id_map) if self._library_id else {}
+        stick_tracks = self._stick_tracks(db, content_id_map) if self._library_id else None
 
         # Stage 6 — Force WAL flush by destroying the rbox handle. WHY:
         # rbox 0.1.7 holds the SQLite connection open for the lifetime of
@@ -2267,13 +2322,16 @@ class OneLibraryUsbWriter:
         ]
 
     @staticmethod
-    def _stick_tracks(db, content_id_map: dict[str, str]) -> dict[str, str]:
-        """Stick path per library track id, read back from the finished database."""
+    def _stick_tracks(db, content_id_map: dict[str, str]) -> dict[str, str] | None:
+        """Stick path per library track id, read back from the finished database.
+
+        None when it cannot be read: then no path is known, not even whose file is whose.
+        """
         try:
             paths = {int(c.id): c.path or "" for c in db.get_contents()}
         except Exception as exc:  # rbox OneLibraryError: nothing to remember this time
             logger.warning("[OneLibrary] track paths not read back: %s", str(exc))
-            return {}
+            return None
         return {
             str(tid): paths[int(cid)] for tid, cid in content_id_map.items() if paths.get(int(cid))
         }
