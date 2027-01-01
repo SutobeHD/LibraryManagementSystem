@@ -77,9 +77,9 @@ def _polled(task_id: str) -> dict[str, Any]:
 @pytest.mark.parametrize(
     ("row", "status"),
     [
-        (None, "Starting"),
+        (None, "Queued"),
         (("analyzed", "5000"), "Skipped"),  # imported before: a registry hit
-        (("import_failed", None), "Analyzing"),  # on disk, not in the library: import retry
+        (("import_failed", None), "Waiting"),  # on disk, not in the library: import retry
     ],
     ids=["new-download", "registry-hit", "import-retry"],
 )

@@ -19,6 +19,7 @@
 | `app/analysis_db_writer.py` | LibraryManagementSystem -- Analysis-to-Database Writer |
 | `app/analysis_engine.py` | LibraryManagementSystem -- High-Accuracy Analysis Engine (v2.0) |
 | `app/analysis_extras.py` | Stage-E audio extras E1-E8 (docs/LIBRARY_ANALYSIS_HANDOVER.md §3.5 + §5 tier rule). |
+| `app/analysis_pool.py` | The one process pool for audio analysis; it ends itself when nothing uses it. |
 | `app/analysis_settings.py` | LibraryManagementSystem -- Analysis Settings |
 | `app/anlz_cue_patch.py` | anlz_cue_patch.py — non-destructive memory-cue injection into existing ANLZ files. |
 | `app/anlz_safe.py` | Safe wrapper around `rbox.MasterDb` + `rbox.Anlz` for PQTZ beatgrid loading. |
@@ -106,9 +107,11 @@
 | `app/recommender_routes.py` | ``GET /api/recommend/local`` — which library track fits after this one. |
 | `app/rekordbox_bridge.py` | *(no module docstring)* |
 | `app/rekordbox_export.py` | *(no module docstring)* |
+| `app/sc_library_link.py` | Strict "is this SoundCloud track already in the library?" check for playlist downloads. |
 | `app/security_compare.py` | Constant-time equality helper for tokens, secrets, HMAC outputs. |
 | `app/services.py` | *(no module docstring)* |
 | `app/sidecar.py` | Legacy ``app_data.json`` store — READ-ONLY, kept only for a one-shot import. |
+| `app/slot_queue.py` | A FIFO job queue with a fixed number of worker threads. |
 | `app/smart_list_rules.py` | Rules of Rekordbox's intelligent playlists: model, codec, evaluator and converter. |
 | `app/smart_playlist_engine.py` | Smart-Playlist evaluator. |
 | `app/smart_rename.py` | Smart-rename: audio files on disk from a token pattern, library row follows the file. |
@@ -117,6 +120,7 @@
 | `app/soundcloud_downloader.py` | SoundCloud Downloader — Dedup-aware download pipeline with two acquisition paths. |
 | `app/tag_backups.py` | tag_backups — exact copy of an audio file before the app first rewrites its tags. |
 | `app/templates/build_template.py` | Build a clean exportLibrary_template.db from any Rekordbox-exported USB stick. |
+| `app/timeline_render.py` | Mix a Studio edit the way the browser's WAV export does, and name exports safely. |
 | `app/track_edits/__init__.py` | track_edits — the Track-Editor's own store for edited cues, loops and beat grids. |
 | `app/track_edits/model.py` | track_edits.model — one shape for cues and beat grids, whatever library they come from. |
 | `app/track_edits/routes.py` | ``/api/track-edits`` — read and save cue / loop / beat grid edits of one track. |
@@ -125,6 +129,7 @@
 | `app/track_vector_builder.py` | Sound vector of one track: 46 raw numbers in four named slices (recommender-similar-tracks). |
 | `app/track_vector_store.py` | Own SQLite store of the sound vectors (``track_vectors.db``), never Rekordbox's ``master.db``. |
 | `app/usb_artwork.py` | USB artwork extraction + bucketed write to PIONEER/Artwork/. |
+| `app/usb_cues.py` | Hot cues, loops and memory cues for the USB stick's ANLZ files. |
 | `app/usb_history.py` | Play history a player recorded on a stick, kept across a re-sync. |
 | `app/usb_manager.py` | USB Device Manager for Rekordbox Editor Pro. |
 | `app/usb_metadata_sync.py` | USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice. |
@@ -150,15 +155,24 @@
 | File | Purpose |
 |------|---------|
 | `frontend/src/api/api.js` | ─── EC2: Runtime detection of Tauri context ─────────────────────────────────── |
+| `frontend/src/api/apiSessionRestart.test.js` | node --test frontend/src/api/apiSessionRestart.test.js The real axios instance of api.js against a small HTTP… |
 | `frontend/src/api/backendRestart.js` | Restart the Python backend and move the UI over to the new process. |
+| `frontend/src/api/backendRestart.test.js` | waitForBackend and the session token: a page opened before the backend runs must send its first calls with th… |
+| `frontend/src/api/baseUrl.js` | Address of the backend: absolute in the Tauri window, '' in a browser (the dev server passes /api on, see vit… |
 | `frontend/src/api/metadataFixer.js` | metadataFixer — HTTP surface of the metadata (artist/title) fixer. |
 | `frontend/src/api/quality.js` | Quality audit A-D — `/api/quality/*` (app/quality_audit/routes.py). |
 | `frontend/src/api/qualityPages.js` | Offset paging for GET /api/quality/report: the route serves at most PAGE_MAX rows per request and answers 422… |
 | `frontend/src/api/qualityPages.test.js` | fetchRowPages: the quality view's "Show more" grew one request's `limit` past the route's PAGE_MAX = 2000 and… |
+| `frontend/src/api/restoreLibrary.js` | restoreLibrary — put a restarted backend back into the UI's library mode and XML file. |
 | `frontend/src/api/scRefreshClassification.js` | scRefreshClassification — what a failed `POST /api/soundcloud/refresh` means. |
 | `frontend/src/api/scRefreshClassification.test.js` | node --test frontend/src/api/scRefreshClassification.test.js Pure predicate — no DOM, no axios, no resolver n… |
+| `frontend/src/api/sessionRecovery.js` | sessionRecovery — carry on after the backend was restarted from outside the UI. |
+| `frontend/src/api/sessionRecovery.test.js` | node --test frontend/src/api/sessionRecovery.test.js A backend restarted from outside the page must not leave… |
+| `frontend/src/api/sessionToken.js` | Where the session token of the running backend comes from, and what the UI does |
+| `frontend/src/api/trackEdits.js` | Cue and loop edits of the Track-Editor page, kept by the app itself. |
 | `frontend/src/audio/AudioRegion.js` | AudioRegion - Core data structure for non-destructive audio editing Each region represents a reference to a p… |
 | `frontend/src/audio/DawEngine.js` | DawEngine — Web Audio API Playback Engine Manages AudioContext lifecycle, audio loading, and region-based pla… |
+| `frontend/src/audio/DawEngine.test.js` | DawEngine with a fake AudioContext and a clock the test moves by hand. |
 | `frontend/src/audio/DawState.js` | DawState — Central state management for the DJ Edit DAW. |
 | `frontend/src/audio/RbepSerializer.js` | RbepSerializer — .rbep XML Parser/Serializer Handles the critical Beat ↔ Seconds conversion for Rekordbox Edi… |
 | `frontend/src/audio/RbepSerializer.test.js` | .rbep round trip: parse -> DAW state -> edit with the real dawReducer -> save -> parse. |
@@ -174,6 +188,8 @@
 | `frontend/src/audio/dawState/regions.js` | regionsReducer — region create / split / move / delete / resize / clipboard. |
 | `frontend/src/audio/dawState/selection.js` | selectionReducer — region selection set and time-range selection. |
 | `frontend/src/audio/dawState/transport.js` | transportReducer — playhead, BPM, zoom/scroll, snap-grid, edit-mode, project metadata, and audio-source actio… |
+| `frontend/src/audio/trackCues.js` | Cues of a library track in the Studio: from GET /api/track/{id}/cues into DAW state, and the markers Auto-Cue… |
+| `frontend/src/audio/trackCues.test.js` | Library cues -> DAW state, and the markers of Auto-Cue. |
 | `frontend/src/components/analysisDepth.js` | Copy for the two depth levels — shared by the Settings cards and the per-run dialog. |
 | `frontend/src/components/artistHub/artistCatalogueApi.js` | artistCatalogueApi — the SoundCloud half of the Artist Hub's HTTP surface. |
 | `frontend/src/components/artistHub/artistDiscoveryApi.js` | artistDiscoveryApi — the discovery + background-sync half of the Artist Hub's HTTP surface. |
@@ -190,14 +206,22 @@
 | `frontend/src/components/artistHub/useArtistCatalogue.js` | Move one row into the bucket its new role renders in — the optimistic half of a pin. |
 | `frontend/src/components/artistHub/useArtistCatalogue.test.js` | node --import ./frontend/src/components/artistHub/useArtistCatalogue.test.resolver.mjs \ --test frontend/src/… |
 | `frontend/src/components/artistHub/useArtistDetailActions.js` | useArtistDetailActions — the click handlers of the artist detail view. |
+| `frontend/src/components/confirmDefaultButton.test.js` | Which button of the confirm dialog has the focus when it opens, so what a Space or Enter that was meant for t… |
+| `frontend/src/components/daw/clipboardGuards.js` | Would a paste or duplicate change the timeline at all? |
+| `frontend/src/components/daw/clipboardGuards.test.js` | Run from the project root: node --test frontend/src/components/daw/clipboardGuards.test.js |
 | `frontend/src/components/daw/dawProjectFlow.test.js` | Load, rename and save in the DAW: the real useDawProject + useTrackLoader + dawReducer + .rbep serialiser, wi… |
 | `frontend/src/components/daw/projectSave.js` | DAW Save: which file in the project folder a project goes to. |
 | `frontend/src/components/daw/projectSave.test.js` | DAW Save never replaces another project on a first save. |
 | `frontend/src/components/daw/shortcutMatch.js` | shortcutMatch — pure key handling for the DJ Edit DAW shortcuts: combo matching, the saved-binding merge, and… |
 | `frontend/src/components/daw/shortcutMatch.test.js` | Tests for the DAW shortcut key handling (shortcutMatch.js). |
+| `frontend/src/components/daw/timeline/bitmapSwap.js` | Put `next` into the ref and free the bitmap it replaces. |
+| `frontend/src/components/daw/timeline/lodStep.js` | Level of detail (LOD) of the timeline waveform, picked from the frame time. |
+| `frontend/src/components/daw/timeline/lodStep.test.js` | *(no module docstring)* |
 | `frontend/src/components/daw/timeline/useTimelineEvents.js` | useTimelineEvents — Event-handler layer for DawTimeline Owns: - Hit-testing for cue flags (hot + memory) - Mo… |
 | `frontend/src/components/daw/timeline/useTimelineLayout.js` | useTimelineLayout — Layout / sizing layer for DawTimeline Owns: - ResizeObserver subscription on the containe… |
 | `frontend/src/components/daw/timeline/useTimelineRender.js` | useTimelineRender — Rendering layer for DawTimeline Owns: - State-sync effect (React state → mutable ds.curre… |
+| `frontend/src/components/daw/timeline/useTimelineRender.test.js` | Runs the real render hook with a fake clock: React, the audio engine and the canvas are stubs, so what counts… |
+| `frontend/src/components/daw/useBrowserTracks.js` | useBrowserTracks — the rows of the DAW browser's track list. |
 | `frontend/src/components/daw/useDawKeyhandlers.js` | useDawKeyhandlers — Pure key-event handlers for the DJ Edit DAW. |
 | `frontend/src/components/daw/useDawProject.js` | useDawProject — Project persistence hook for the DJ Edit DAW Owns: • File input ref used by the hidden <input… |
 | `frontend/src/components/daw/useDawShortcuts.js` | useDawShortcuts — keyboard-shortcut binding for the DJ Edit DAW. |
@@ -223,23 +247,41 @@
 | `frontend/src/components/import/importTasks.test.js` | node --test frontend/src/components/import/importTasks.test.js The import view's rows against GET /api/import… |
 | `frontend/src/components/metadataFixer/fixerModel.js` | fixerModel — the pure half of the metadata-fixer view (no React, no axios), so the selection rules are testab… |
 | `frontend/src/components/metadataFixer/fixerModel.test.js` | node --test frontend/src/components/metadataFixer/fixerModel.test.js The selection rules of the metadata-fixe… |
+| `frontend/src/components/phraseBatchPoll.js` | What a failed GET /api/phrase/batch/status means for the poll loop of usePhraseBatch. |
+| `frontend/src/components/phraseBatchPoll.test.js` | node --test frontend/src/components/phraseBatchPoll.test.js Which failed status request ends the poll of a ph… |
 | `frontend/src/components/shared/contextMenuModel.js` | Pure helpers of the app-wide context-menu system (no React, no DOM globals at import), |
 | `frontend/src/components/shared/contextMenus.test.js` | node --test frontend/src/components/shared/contextMenus.test.js The app-wide context-menu system: the item mo… |
 | `frontend/src/components/shared/menuActions.js` | Side effects shared by context-menu items: clipboard, Explorer, external links. |
+| `frontend/src/components/shared/menuStack.js` | Open context menus, bottom to top (no React, no DOM globals at import, so node:test can |
+| `frontend/src/components/shared/menuStack.test.js` | Which open context menu closes on which event. |
 | `frontend/src/components/shared/seededWaveform.js` | seededWaveform — deterministic pseudo-waveform generator + painter. |
 | `frontend/src/components/shared/viewMenus.js` | Item builders for every right-click menu in the app (shared/ContextMenu.jsx renders |
 | `frontend/src/components/trackEditor/cueMarkers.js` | Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a |
+| `frontend/src/components/trackEditor/cueModel.js` | Edits of a track's cue list (`cues.items` of /api/track-edits), pure. |
+| `frontend/src/components/trackEditor/cueModel.test.js` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/editorKeys.js` | Key matching of the Track-Editor page. |
 | `frontend/src/components/trackEditor/editorModel.js` | Pure helpers of the Track-Editor page: times, list order, grid and status texts. |
+| `frontend/src/components/trackEditor/editorStore.js` | The one save queue and the one undo history of the app: they outlive a track change and |
+| `frontend/src/components/trackEditor/history.js` | Undo / redo of the cue lists, one line per `key` (library and track), kept while the app runs. |
+| `frontend/src/components/trackEditor/loopModel.js` | Loop and beat arithmetic of the Track-Editor page, pure. |
+| `frontend/src/components/trackEditor/markerDrag.js` | Dragging a cue on the wave with the pointer. |
 | `frontend/src/components/trackEditor/openTrackEditor.js` | Window event that opens a track on the Track-Editor page. |
+| `frontend/src/components/trackEditor/saveQueue.js` | Saves the cue lists of the Track-Editor page (`/api/track-edits`), pure: client, storage |
+| `frontend/src/components/trackEditor/saveQueue.test.js` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/trackEditor.test.js` | *(no module docstring)* |
+| `frontend/src/components/trackEditor/useCueEditing.js` | What the user does to the cue list of the open track. |
+| `frontend/src/components/trackEditor/useEditedTracks.js` | Tracks of the open library with a cue edit in this app: Map of track id to `{ rev, unsaved }`, the same Map u… |
 | `frontend/src/components/trackEditor/useTrackEditorKeys.js` | Keyboard of the Track-Editor page. |
 | `frontend/src/components/trackEditor/useTrackEdits.js` | Cues, loops and grid of one track (`GET /api/track-edits/{id}`), asked again every 3 s while the backend stil… |
 | `frontend/src/components/usb/usbViewPanels.test.js` | Which cards the USB view shows for a connected and for an absent stick: the real UsbView, rendered to HTML. |
 | `frontend/src/components/usePhraseBatch.js` | usePhraseBatch — start + poll a phrase-cue batch job. |
 | `frontend/src/components/waveform/computeBeats.js` | Builds the beat array used for grid rendering + snap-to-grid. |
+| `frontend/src/components/waveform/frameLoop.js` | Animation-frame loop that runs only while the player plays. |
+| `frontend/src/components/waveform/frameLoop.test.js` | Run: node --test frontend/src/components/waveform/frameLoop.test.js |
 | `frontend/src/components/waveform/persistence.js` | localStorage auto-save (cuts + cues, keyed by track.id) |
 | `frontend/src/components/waveform/previewBuffer.js` | --- Shared decode context (reused, not recreated per insert) --- |
+| `frontend/src/components/waveform/releasePlayer.js` | Frees everything a WaveSurfer with `backend: 'WebAudio'` holds. |
+| `frontend/src/components/waveform/releasePlayer.test.js` | Run: node --test frontend/src/components/waveform/releasePlayer.test.js |
 | `frontend/src/components/waveform/useEditPersistence.js` | localStorage auto-save + restore for per-track edits (cuts + hot cues). |
 | `frontend/src/components/waveform/useMultibandLayers.js` | Owns the slave WaveSurfers that render the LOW/MID/HIGH bands from precomputed peaks. |
 | `frontend/src/components/waveform/useVisualPreview.js` | Debounced non-destructive preview rebuild — whenever cuts change, splice the AudioBuffer |
@@ -259,6 +301,11 @@
 | `frontend/src/store/authStore.js` | Tiny module-level auth state shared across the frontend. |
 | `frontend/src/store/authStore.test.js` | Stale-token check of the 401 handler in api/api.js: a request sent before a backend restart swapped the sessi… |
 | `frontend/src/utils/AudioBandAnalyzer.js` | AudioBandAnalyzer Splits an AudioBuffer into 3 frequency bands (Rekordbox-style): - Low: < 400 Hz (Bass / Kic… |
+| `frontend/src/utils/analysisOutcome.js` | What POST /api/track/{id}/analyze-full answered, for the track row and the toast. |
+| `frontend/src/utils/analysisOutcome.test.js` | A library in classic notation keeps it. |
+| `frontend/src/utils/closeFlush.js` | What has to be saved before the app closes. |
+| `frontend/src/utils/dialogKeys.js` | What a keydown means while a confirm dialog is open. |
+| `frontend/src/utils/dialogKeys.test.js` | *(no module docstring)* |
 | `frontend/src/utils/downloadFormat.js` | SoundCloud download format (setting `sc_download_format`, Settings > Export). |
 | `frontend/src/utils/downloadFormat.test.js` | node:test — `node --test frontend/src/utils/downloadFormat.test.js` |
 | `frontend/src/utils/duplicateMaster.js` | Default "keep" track of a duplicate group (DuplicateView "Auto (best quality)"). |
@@ -269,9 +316,17 @@
 | `frontend/src/utils/labelPlaylists.test.js` | Answer shapes of POST /api/library/smart-playlists (app/services.py). |
 | `frontend/src/utils/libraryEvents.js` | Window event for library rows a Utilities tool or an import (useAnnounceImports) changed behind other views. |
 | `frontend/src/utils/libraryEvents.test.js` | The Library view and the Artist Hub re-read their lists after Smart Rename / Batch Comment (PR #135 review: r… |
+| `frontend/src/utils/libraryStatus.js` | What the App shows for an answer of GET /api/library/status. |
+| `frontend/src/utils/libraryStatus.test.js` | The top-bar track count ends at the backend's final number, not at a partial one. |
+| `frontend/src/utils/libraryStatusPoll.js` | How often the app asks GET /api/library/status while no library is loaded, and when an answer counts as news. |
+| `frontend/src/utils/libraryStatusPoll.test.js` | node --test frontend/src/utils/libraryStatusPoll.test.js The library status poll: what counts as news, how of… |
+| `frontend/src/utils/loadRetry.js` | Loads a list again when the backend did not answer in time. |
+| `frontend/src/utils/loadRetry.test.js` | Library lists are asked for again when the backend was too busy to answer. |
 | `frontend/src/utils/log.js` | Dev-only logging utility. |
 | `frontend/src/utils/openExternal.js` | Open a web link outside the app: the system browser in Tauri, a new tab in the browser. |
 | `frontend/src/utils/openExternal.test.js` | node:test — `node --test frontend/src/utils/openExternal.test.js` |
+| `frontend/src/utils/playerState.js` | Mini-player decisions without the DOM (components/Player.jsx). |
+| `frontend/src/utils/playerState.test.js` | playerState: which play / pause events of the <audio> element set the button, and what the mini-player takes … |
 | `frontend/src/utils/pollUntil.js` | Ask `check` again until it gives a truthy result or `timeoutMs` has passed. |
 | `frontend/src/utils/pollUntil.test.js` | pollUntil: the boot read of the remembered library mode waits with it until the backend answers (the desktop … |
 | `frontend/src/utils/rankingSession.js` | Ranking mode without the DOM: what the view shows for a queue, and what a save did (stay on the track or go o… |
@@ -282,10 +337,19 @@
 | `frontend/src/utils/renamePattern.test.js` | Same cases as tests/test_smart_rename.py: the preview must name files like the backend. |
 | `frontend/src/utils/renderOutcome.js` | What POST /api/audio/render answered, in words for the user. |
 | `frontend/src/utils/renderOutcome.test.js` | *(no module docstring)* |
+| `frontend/src/utils/renderPayload.js` | What the export dialog sends to POST /api/audio/render, and the name it saves under. |
+| `frontend/src/utils/renderPayload.test.js` | *(no module docstring)* |
+| `frontend/src/utils/renderRequest.js` | POST /api/audio/render, the one way both export dialogs start it. |
+| `frontend/src/utils/renderRequest.test.js` | Behaves like the axios client: 30 ms default timeout, 0 = none. |
 | `frontend/src/utils/rowOverrides.js` | Local edits of the track table (rating, colour, BPM/Key) without the DOM: an id -> {base, fields, merged} map… |
 | `frontend/src/utils/rowOverrides.test.js` | rowOverrides: an edit made in the table survives a batch rename / comment of the same row, a reload of the li… |
+| `frontend/src/utils/scDownloadTask.js` | The single-track download of the SoundCloud view: which task it is, and when it is loaded. |
+| `frontend/src/utils/scDownloadTask.test.js` | node --test frontend/src/utils/scDownloadTask.test.js |
 | `frontend/src/utils/settingsEvents.js` | settingsEvents — app-wide notice that /api/settings was saved. |
 | `frontend/src/utils/soundEvents.js` | One sound at a time: a view that starts to play says so, the others pause. |
+| `frontend/src/utils/startView.test.js` | Opening a library shows Playlists, but a page the user picks while it loads stays. |
+| `frontend/src/utils/syncResults.js` | What the SoundCloud sync result panel shows. |
+| `frontend/src/utils/syncResults.test.js` | node:test — `node --test frontend/src/utils/syncResults.test.js` |
 | `frontend/src/utils/theme.js` | theme — UI skin selection (per device, localStorage). |
 | `frontend/src/utils/trackRefresh.js` | Brings track rows a view already holds up to date after a batch changed them (utils/libraryEvents.js), withou… |
 | `frontend/src/utils/trackRefresh.test.js` | trackRefresh: rows a view holds take the new path / comment after a batch, keep their order, and a refreshed … |
@@ -293,6 +357,12 @@
 | `frontend/src/utils/trackSearch.test.js` | *(no module docstring)* |
 | `frontend/src/utils/trackSort.js` | Sort helpers for TrackTable. |
 | `frontend/src/utils/trackSort.test.js` | *(no module docstring)* |
+| `frontend/src/utils/usbSettingsStick.js` | The stick USB Settings opens with: the first connected one that is registered, because only its values can be… |
+| `frontend/src/utils/usbSettingsStick.test.js` | USB Settings: which stick is preselected, and what an unregistered one says. |
+| `frontend/src/utils/useLibraryTrack.js` | A track the App holds outside the views (mini-player, the pick for the Studio). |
+| `frontend/src/utils/useLibraryTrack.test.js` | node --test frontend/src/utils/useLibraryTrack.test.js |
+| `frontend/src/utils/useShownPlayback.js` | The play state of a view that stays mounted while another tab is open (main.jsx KEEP_ALIVE_VIEWS). |
+| `frontend/src/utils/useShownPlayback.test.js` | node --test frontend/src/utils/useShownPlayback.test.js |
 | `frontend/src/utils/xmlCleaner.js` | Texts and picks of the XML Cleaner (backend: app/xml_cleaner). |
 | `frontend/src/utils/xmlCleaner.test.js` | *(no module docstring)* |
 | `frontend/src/utils/xmlLibrary.js` | Opening and creating XML libraries (standalone mode) without losing one. |
@@ -300,8 +370,9 @@
 | `frontend/src/components/ArtistHubView.jsx` | *(no module docstring)* |
 | `frontend/src/components/BackendExitedHint.jsx` | Toast body for a backend that ended without being asked to (hooks/useBackendLifecycle). |
 | `frontend/src/components/BatchEditBar.jsx` | *(no module docstring)* |
+| `frontend/src/components/BootScreen.jsx` | Start screen: covers the app until it is decided whether the remembered library mode opens or the user picks … |
 | `frontend/src/components/ConfirmModal.jsx` | Module-level subscriber registry so a single mounted <ConfirmModalRoot /> |
-| `frontend/src/components/DownloadManagerView.jsx` | Stage pipeline (in execution order) — covers BOTH SC-DL and local-import |
+| `frontend/src/components/DownloadManagerView.jsx` | *(no module docstring)* |
 | `frontend/src/components/DuplicateView.jsx` | *(no module docstring)* |
 | `frontend/src/components/FormatConverterView.jsx` | FormatConverterView — Library-wide audio format converter UI. |
 | `frontend/src/components/GenreSuggestions.jsx` | Genre suggestions from the genre atlas for one library track. |
@@ -326,6 +397,7 @@
 | `frontend/src/components/SoundCloudProgressModal.jsx` | Listen to progress events from Rust |
 | `frontend/src/components/SoundCloudSyncView.jsx` | *(no module docstring)* |
 | `frontend/src/components/SoundCloudView.jsx` | PRIVACY: do not hold the actual OAuth token in React state — the real |
+| `frontend/src/components/SyncResultsPanel.jsx` | Result of a SoundCloud sync: one row per playlist. |
 | `frontend/src/components/ToastContext.jsx` | A counter, not Date.now(): two toasts of the same millisecond shared an id, so the |
 | `frontend/src/components/ToolsView.jsx` | ToolsView — Smart Rename and Batch Comment, one tool per Utilities tab (`util-rename` / `util-comments`; Util… |
 | `frontend/src/components/TrackTable.jsx` | TrackTable — the virtualized track list of the Library and every view that lists tracks: |
@@ -374,9 +446,10 @@
 | `frontend/src/components/shared/ContextMenu.jsx` | App-wide right-click menu. |
 | `frontend/src/components/shared/GlobalContextMenu.jsx` | Two jobs: |
 | `frontend/src/components/shared/WaveformMiniCanvas.jsx` | WaveformMiniCanvas — Reusable lightweight canvas waveform renderer Shared across WaveformOverview (DAW mini-m… |
-| `frontend/src/components/trackEditor/CueList.jsx` | *(no module docstring)* |
-| `frontend/src/components/trackEditor/CuePads.jsx` | *(no module docstring)* |
-| `frontend/src/components/trackEditor/EditorTrackList.jsx` | Track list of the page: the Collection, one playlist, or the list a track was opened from elsewhere (`opened`… |
+| `frontend/src/components/trackEditor/CueList.jsx` | Memory cues and memory loops, plus hot cues past H that have no pad. |
+| `frontend/src/components/trackEditor/CuePads.jsx` | Hot cues A-H. |
+| `frontend/src/components/trackEditor/EditorHeader.jsx` | *(no module docstring)* |
+| `frontend/src/components/trackEditor/EditorTrackList.jsx` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/TrackEditorView.jsx` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/TrackWaveform.jsx` | Detail container border; the scrollbar is measured once it is there. |
 | `frontend/src/components/trackEditor/TransportBar.jsx` | Subscribes on its own: the page does not re-render with the playhead. |
@@ -400,6 +473,7 @@
 | `frontend/src/components/artistHub/useArtistCatalogue.test.api-stub.mjs` | Stand-in for `artistCatalogueApi` in `useArtistCatalogue.test.js`. |
 | `frontend/src/components/artistHub/useArtistCatalogue.test.fake-react.mjs` | Minimal hooks runtime standing in for `react` in `useArtistCatalogue.test.js`. |
 | `frontend/src/components/daw/dawProjectFlow.test.stubs.mjs` | In-memory stand-ins for what the DAW hooks talk to in `dawProjectFlow.test.js`: audio decode, waveform peaks,… |
+| `frontend/src/utils/reactHook.test.helper.mjs` | Runs a hook in the real React (react-dom) without a browser, for tests about batching and effect order, which… |
 
 ## src-tauri/src/ — Rust Desktop Wrapper
 
@@ -431,6 +505,7 @@
 | `tests/test_analysis_edge.py` | Edge-case robustness for the analysis engine entry points. |
 | `tests/test_analysis_engine_depth.py` | run_full_analysis depth switch ("rekordbox" | "high"). |
 | `tests/test_analysis_extras.py` | Tests for app/analysis_extras.py: E1-E8 on synthetic signals, the A1 tier rule and the |
+| `tests/test_analysis_pool.py` | The shared analysis pool: one pool, two workers, gone when idle. |
 | `tests/test_analyze_db_routes.py` | POST /api/track/{tid}/analyze-full and POST /api/library/analyze-batch. |
 | `tests/test_anlz_backup.py` | Backups and atomic writes of ANLZ files (app/anlz_writer.py, app/anlz_cue_patch.py). |
 | `tests/test_anlz_cue_layout.py` | Byte-layout regression tests for the ANLZ cue + VBR tags. |
@@ -548,6 +623,7 @@
 | `tests/test_playlist_tracks_light.py` | Track-list routes answer light rows by default (app/main.py ``_track_list_response``). |
 | `tests/test_popularity_engine.py` | PopularityStore tests (underground-mainstream-classifier T1-T3). |
 | `tests/test_quality_audit.py` | Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable scan, routes. |
+| `tests/test_quality_audit_xml_rows.py` | Quality-audit routes find library rows that carry ``id`` (XML mode) as well as ``ID``. |
 | `tests/test_quality_origins.py` | Lossy origins: a converted lossy file is never rated lossless (app/quality_audit/origins.py). |
 | `tests/test_quality_upgrades.py` | Upgrade finder: name match, search in a folder with real audio, decisions, routes. |
 | `tests/test_ranking_xml_file_rating.py` | An edit of an XML library writes the rating into the audio file in stars. |
@@ -561,18 +637,22 @@
 | `tests/test_rekordbox_bridge.py` | Tests for app/rekordbox_bridge.py — Rekordbox XML <-> library. |
 | `tests/test_rekordbox_running_guard.py` | Live master.db writers refuse while Rekordbox runs (B13); playlist create + XML export. |
 | `tests/test_rekordbox_smart_list_rules.py` | Rekordbox intelligent lists (live mode) follow Rekordbox's operator codes. |
+| `tests/test_release_files.py` | Local release script and Release workflow: no stale backend, and texts that match the files. |
 | `tests/test_render_library_row.py` | The library row a DAW render adds must point at the rendered file and carry its name. |
 | `tests/test_require_session.py` | Phase-2 require_session dual-acceptance tests (T3 — app/auth.py). |
 | `tests/test_route_uniqueness.py` | Routing-table invariant: no duplicate (method, path) registrations. |
 | `tests/test_sc_download_format_e2e.py` | T7: a SoundCloud download end to end under each download-format setting. |
 | `tests/test_sc_fuzzy_index.py` | SoundCloud sync matcher: the indexed matcher answers exactly like the old brute force. |
 | `tests/test_sc_lazy_numpy.py` | ``import app.soundcloud_api`` must not import numpy. |
+| `tests/test_sc_playlist_queue.py` | A playlist download: limited parallel work, no second import, SoundCloud's order. |
 | `tests/test_sc_playlist_sync.py` | SoundCloud playlist sync: findings of the PC test on the real library (2026-11-29). |
+| `tests/test_sc_sync_missing.py` | SoundCloud sync: which tracks are missing, all likes, and the true reason of a failed fetch. |
 | `tests/test_security_compare.py` | Tests for ``app/security_compare.py::safe_compare``. |
 | `tests/test_security_hotfixes.py` | Regression tests for the 5 security hotfixes in commit e3a5ae8. |
 | `tests/test_services.py` | Tests for `app/services.py`. |
 | `tests/test_settings_caps.py` | Tests for `SetReq` payload caps + `SettingsManager.load` sanitizer. |
 | `tests/test_shutdown_flush.py` | Shutdown paths flush coalesced XML saves before os._exit / os.execv. |
+| `tests/test_slice_audio.py` | Preview slices in ``exports/``: they go away again, the user's own files never do. |
 | `tests/test_smart_list_eval.py` | The evaluator in ``app/smart_list_rules.py``: views, months by calendar, same members as before. |
 | `tests/test_smart_list_perf.py` | Time budgets of the smart-list evaluator (plan: "Performance Budget"). |
 | `tests/test_smart_list_rules.py` | Rule model + codec of Rekordbox's intelligent playlists (app/smart_list_rules.py). |
@@ -587,6 +667,7 @@
 | `tests/test_soundcloud_downloader.py` | Download format (``sc_download_format``): the setting and the per-target encode. |
 | `tests/test_soundcloud_downloader_ratelimit.py` | HTTP 429 on the downloader's own SoundCloud API calls: wait, retry, then say so. |
 | `tests/test_soundcloud_downloader_security.py` | Security regression tests for app/soundcloud_downloader. |
+| `tests/test_soundcloud_downloader_sources.py` | Where a SoundCloud download may come from, and what the user reads when it may not. |
 | `tests/test_soundcloud_downloader_tasks.py` | What ``GET /api/soundcloud/tasks`` tells the UI about a download. |
 | `tests/test_soundcloud_log_redaction.py` | Regression guard: no SoundCloud log record may carry a `client_id`. |
 | `tests/test_soundcloud_refresh_route.py` | Route tests for the persistent SoundCloud login (T-19). |
@@ -596,6 +677,8 @@
 | `tests/test_system_health.py` | Contract tests for ``GET /api/system/health`` -- unauth'd liveness probe. |
 | `tests/test_system_restart.py` | ``POST /api/system/restart``: re-exec only a dev backend nobody supervises. |
 | `tests/test_tag_backups.py` | Tag writes keep an exact copy first, rewrite atomically and respect the size cap. |
+| `tests/test_thread_connection_path.py` | A cached per-thread SQLite connection belongs to the file it was opened on. |
+| `tests/test_timeline_render.py` | MP3/FLAC exports of the Studio follow the timeline, and no export replaces a file. |
 | `tests/test_track_batch_tags.py` | PATCH /api/tracks/batch writes the audio-file tags like the single-track edit. |
 | `tests/test_track_batch_writes.py` | Track edits are all or nothing and name an unknown id (PC test 2026-11-22). |
 | `tests/test_track_delete_routes.py` | Deleting a track (PC test 2026-11-22). |
@@ -606,10 +689,12 @@
 | `tests/test_usb_artwork_resync.py` | Cover files follow their slot across re-syncs (PC test 2026-11-22). |
 | `tests/test_usb_case_folders.py` | Folders that differ only in case get one spelling per stick (PC test 2026-11-22). |
 | `tests/test_usb_copy_atomic.py` | USB audio copies must not leave a truncated file that never self-heals. |
+| `tests/test_usb_cues.py` | The library's hot cues, loops and memory cues in the stick's ANLZ files. |
 | `tests/test_usb_device_scan.py` | GET /api/usb/devices without a stick took 4.2-4.9 s per call (PC test 2026-11-22). |
 | `tests/test_usb_export_fields.py` | Per-track fields of a stick export (PC test 2026-11-22). |
 | `tests/test_usb_foreign_backup.py` | A library Rekordbox exported is copied on the stick before the first sync replaces it. |
 | `tests/test_usb_history.py` | Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary writer). |
+| `tests/test_usb_identity_everywhere.py` | Sync All, eject, play history, play counts and contents keep to the picked stick. |
 | `tests/test_usb_lookup_batching.py` | Batched master.db lookups in the USB scan / diff / legacy-export paths. |
 | `tests/test_usb_manager.py` | Tests for `app/usb_manager.py`. |
 | `tests/test_usb_metadata_sync.py` | Metadata sync rewrites the stick databases and copies no audio (PC test 2026-11-28). |
@@ -624,6 +709,8 @@
 | `tests/test_usb_same_name.py` | Tracks with the same artist, title and file name are separate files on the stick. |
 | `tests/test_usb_settings_seed.py` | Settings files on an initialized stick (PC test 2026-11-22). |
 | `tests/test_usb_stick_identity.py` | USB actions only touch the stick the user picked, never the one that got its old letter. |
+| `tests/test_usb_sync_result.py` | What a USB sync, Sync All and Initialize report at the end is what happened. |
+| `tests/test_usb_xml_values.py` | PIONEER/rekordbox.xml on the stick: stars, genre and colour as Rekordbox reads them. |
 | `tests/test_validate_real_world.py` | Unit tests for the pure helpers in scripts/validate_real_world.py. |
 | `tests/test_variant_detector.py` | variant_schema + variant_detector tests (analysis-remix-detector T-2, T-3). |
 | `tests/test_variant_schema.py` | Tests for app/variant_schema.py — variants.db DDL + migration runner. |
@@ -636,6 +723,7 @@
 | `tests/test_xml_cleaner_source.py` | XML Cleaner index: exact byte ranges, refused files, repaired characters. |
 | `tests/test_xml_generator.py` | Tests for app/xml_generator.py — Rekordbox collection XML export. |
 | `tests/test_xml_library_load.py` | Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``). |
+| `tests/test_xml_library_open.py` | Opening an XML library: a mode switch that loads nothing, and songs that wait for a library. |
 | `tests/test_xml_library_roundtrip.py` | Saving an XML library loses nothing (``RekordboxXMLDB.load_xml`` / ``_write_xml``). |
 | `tests/test_xml_library_safe.py` | The XML library file is never lost: forbidden characters, crashes, other programs, /new. |
 | `tests/test_xml_upload.py` | POST /api/xml/import: refuse a live library, never lose the previous XML library. |

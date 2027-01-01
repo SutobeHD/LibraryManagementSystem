@@ -8,73 +8,44 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { Search, Music, FolderOpen, Grid, ChevronDown, ChevronUp, FileAudio } from 'lucide-react';
-import api, { fetchLibraryTracks } from '../../api/api';
-import { onLibraryTracksChanged } from '../../utils/libraryEvents';
-import { refreshTracks } from '../../utils/trackRefresh';
+import api from '../../api/api';
+import useBrowserTracks from './useBrowserTracks';
 
 // The backend ignores `limit` and returns the whole library, and these rows are
 // not virtualized — cap what reaches the DOM. Search reaches the rest.
 const ROW_LIMIT = 200;
 
-const DawBrowser = React.memo(({ onLoadTrack, onOpenProject, isCollapsed, onToggleCollapse }) => {
+const DawBrowser = React.memo((props) => {
+    const { libraryKey, onLoadTrack, onOpenProject, projectFile, isCollapsed, onToggleCollapse } =
+        props;
     const [searchQuery, setSearchQuery] = useState('');
-    const [tracks, setTracks] = useState([]);
-    const [projects, setProjects] = useState([]);
+    const { tracks, isLoading } = useBrowserTracks(libraryKey);
+    const [projects, setProjects] = useState(null); // null until the first answer
     const [activeSection, setActiveSection] = useState('library'); // 'library' | 'projects' | 'palette'
-    const [isLoading, setIsLoading] = useState(false);
 
-    // Smart Rename / Batch Comment: a double-click must load the file from its new path.
-    useEffect(
-        () =>
-            onLibraryTracksChanged((changes) => setTracks((rows) => refreshTracks(rows, changes))),
-        []
-    );
-
-    // Load library tracks — retries once after 3s if backend not ready on mount
+    // Saved .rbep projects: read when the section opens and when a save gives the open
+    // project a (new) file, so a project just saved is listed.
+    const isProjectsOpen = activeSection === 'projects';
     useEffect(() => {
-        let retryTimer = null;
-        const fetchTracks = async (isRetry = false) => {
-            if (!isRetry) setIsLoading(true);
-            try {
-                const res = await fetchLibraryTracks();
-                // Endpoint may return plain array or { tracks: [...] } — handle both
-                const tracks = Array.isArray(res.data) ? res.data : res.data?.tracks || [];
-                setTracks(tracks);
-                if (tracks.length === 0 && !isRetry) {
-                    // Library might still be loading — retry in 3s
-                    retryTimer = setTimeout(() => fetchTracks(true), 3000);
-                }
-            } catch (err) {
-                console.warn('[DawBrowser] Failed to load tracks:', err);
-                if (!isRetry) {
-                    // Backend may not be ready yet — retry once after 3s
-                    retryTimer = setTimeout(() => fetchTracks(true), 3000);
-                }
-            }
-            if (!isRetry) setIsLoading(false);
-        };
-        fetchTracks();
-        return () => {
-            if (retryTimer) clearTimeout(retryTimer);
-        };
-    }, []);
-
-    // Load saved .rbep projects from backend
-    useEffect(() => {
+        if (!isProjectsOpen) return undefined;
+        let isCurrent = true;
         const fetchProjects = async () => {
             try {
                 // /api/projects/rbep/list returns [{ name, filename, size, modified }] - no path;
                 // a click opens the file via /api/projects/rbep/{name}/raw
                 const res = await api.get('/api/projects/rbep/list');
                 const raw = Array.isArray(res.data) ? res.data : res.data?.projects || [];
-                setProjects(raw);
+                if (isCurrent) setProjects(raw);
             } catch (err) {
                 console.warn('[DawBrowser] Failed to load projects:', err);
-                setProjects([]);
+                if (isCurrent) setProjects((known) => known ?? []);
             }
         };
         fetchProjects();
-    }, []);
+        return () => {
+            isCurrent = false;
+        };
+    }, [isProjectsOpen, projectFile]);
 
     // Library rows carry Title/Artist; lower-case keys are the fallback shape.
     const filteredTracks = useMemo(() => {
@@ -205,12 +176,12 @@ const DawBrowser = React.memo(({ onLoadTrack, onOpenProject, isCollapsed, onTogg
                 {activeSection === 'projects' && (
                     <div className="flex-1 overflow-y-auto custom-scrollbar p-2">
                         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
-                            {projects.length === 0 ? (
+                            {projects?.length === 0 ? (
                                 <p className="col-span-full text-xs text-ink-placeholder text-center py-8">
                                     No recent projects
                                 </p>
                             ) : (
-                                projects.map((prj, idx) => (
+                                projects?.map((prj, idx) => (
                                     <button
                                         key={idx}
                                         onClick={() => onOpenProject?.(prj)}

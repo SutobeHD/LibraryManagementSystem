@@ -17,6 +17,8 @@
 import { useEffect, useRef } from 'react';
 import * as DawEngine from '../../../audio/DawEngine';
 import { gridAnchorSec } from '../../../audio/beatGrid';
+import { swapBitmap } from './bitmapSwap';
+import { lodStep } from './lodStep';
 
 // ─── CONSTANTS ──────────────────────────────────────────────────────────────────
 
@@ -73,8 +75,16 @@ const peakCacheMap = new Map(); // legacy compat
  * @param {Object}   args.canvasRef      ref to <canvas>
  * @param {Object}   args.ds             mutable draw-state ref (ds.current)
  * @param {Object}   args.goodFramesRef  ref counting good frames for LOD hysteresis
+ * @param {boolean}  [args.active]       false while the studio is hidden: no frames at all
  */
-export function useTimelineRender({ state, dispatch, canvasRef, ds, goodFramesRef }) {
+export function useTimelineRender({
+    state,
+    dispatch,
+    canvasRef,
+    ds,
+    goodFramesRef,
+    active = true,
+}) {
     const animFrameRef = useRef(null);
     // OffscreenCanvas waveform cache
     const waveformBitmap = useRef(null); // ImageBitmap
@@ -123,7 +133,8 @@ export function useTimelineRender({ state, dispatch, canvasRef, ds, goodFramesRe
         // layout while audio plays the NEW one — visible as "gap where audio
         // continues through". Hash uses timelineStart + duration + sourceStart so
         // any structural mutation triggers a rebuild; length-only would miss
-        // in-place edits (drag, trim).
+        // in-place edits (drag, trim). The LOD level is not part of the key: the
+        // render loop asks for that rebuild itself.
         let regionsSig = state.regions?.length || 0;
         if (state.regions?.length) {
             let h = 0;
@@ -134,7 +145,7 @@ export function useTimelineRender({ state, dispatch, canvasRef, ds, goodFramesRe
             }
             regionsSig = `${state.regions.length}:${h}`;
         }
-        const newKey = `${state.totalDuration?.toFixed(2)}-${state.zoom?.toFixed(0)}-${Math.round(d.scrollX)}-${d.lodLevel}-${!!state.bandPeaks}-${!!state.fallbackPeaks}-${state.waveformStyle}-${regionsSig}`;
+        const newKey = `${state.totalDuration?.toFixed(2)}-${state.zoom?.toFixed(0)}-${Math.round(d.scrollX)}-${!!state.bandPeaks}-${!!state.fallbackPeaks}-${state.waveformStyle}-${regionsSig}`;
         if (newKey !== waveformKey.current) {
             d.needsWaveformRebuild = true;
             waveformKey.current = newKey;
@@ -147,9 +158,11 @@ export function useTimelineRender({ state, dispatch, canvasRef, ds, goodFramesRe
     }, [state, dispatch, ds]);
 
     // ── MAIN RAF LOOP ─────────────────────────────────────────────────────────────
+    // Runs only while the studio is visible. Playback goes on without it: the
+    // clock and the end of playback live in DawEngine / usePlayheadClock.
     useEffect(() => {
         const canvas = canvasRef.current;
-        if (!canvas) return;
+        if (!canvas || !active) return;
         const ctx = canvas.getContext('2d', { alpha: false });
 
         const frame = (ts) => {
@@ -169,10 +182,18 @@ export function useTimelineRender({ state, dispatch, canvasRef, ds, goodFramesRe
             // frames (~100ms) without per-frame jumps. Bitmap is only
             // rebuilt when the smoothed scrollX drifts beyond a
             // tolerance — keeps RAF fast.
-            if (d.isPlaying) {
-                d.playhead = DawEngine.getCurrentTime();
-                const phPx = d.playhead * d.zoom;
-                const targetScroll = Math.max(0, phPx - d.width * 0.3);
+            if (d.isPlaying) d.playhead = DawEngine.getCurrentTime();
+            const targetScroll = Math.max(0, d.playhead * d.zoom - d.width * 0.3);
+            if (d.followOnShow) {
+                // Back from hidden, where playback went on: jump to the
+                // playhead. The width is 0 until the layout pass has run.
+                if (d.width > 0) {
+                    d.followOnShow = false;
+                    d.scrollX = targetScroll;
+                    d.needsWaveformRebuild = true;
+                    if (d.dispatch) d.dispatch({ type: 'SET_SCROLL_X', payload: d.scrollX });
+                }
+            } else if (d.isPlaying) {
                 const delta = targetScroll - d.scrollX;
                 if (Math.abs(delta) > 0.5) {
                     // Linear lerp; no easing needed at this rate
@@ -209,30 +230,24 @@ export function useTimelineRender({ state, dispatch, canvasRef, ds, goodFramesRe
             // so the only visible motion during play is the playhead and the
             // auto-follow scroll. LOD adjustments are still allowed while
             // paused (the user is exploring; sluggish frames are tolerated).
+            let refined = false;
             if (!d.isPlaying && d.lastFrameTime > 0) {
-                const delta = ts - d.lastFrameTime;
-                if (delta > 22) {
-                    goodFramesRef.current = 0;
-                    d.lodLevel = Math.min(4, d.lodLevel + 1);
-                    d.needsWaveformRebuild = true;
-                } else if (delta < 15) {
-                    goodFramesRef.current++;
-                    if (goodFramesRef.current >= 60) {
-                        goodFramesRef.current = 0;
-                        const prev = d.lodLevel;
-                        d.lodLevel = Math.max(1, d.lodLevel - 1);
-                        if (d.lodLevel !== prev) d.needsWaveformRebuild = true;
-                    }
-                }
+                const step = lodStep(d.lodLevel, goodFramesRef.current, ts - d.lastFrameTime);
+                refined = step.level < d.lodLevel;
+                d.lodLevel = step.level;
+                goodFramesRef.current = step.goodFrames;
+                if (step.rebuild) d.needsWaveformRebuild = true;
             }
-            d.lastFrameTime = ts;
+            // The next frame carries the cost of the finer rebuild. Counting it
+            // as late would make the waveform coarse again, once per second.
+            d.lastFrameTime = refined ? 0 : ts;
 
             // Rebuild static waveform bitmap when needed. Stamp the
             // scrollX it was built for so drawFrame can translate the
             // bitmap by the live-vs-built delta (smooth scroll without
             // forcing a per-frame rebuild).
             if (d.needsWaveformRebuild && d.width > 0) {
-                waveformBitmap.current = buildWaveformBitmap(d);
+                swapBitmap(waveformBitmap, buildWaveformBitmap(d));
                 d.lastBuiltScrollX = d.scrollX;
                 d.needsWaveformRebuild = false;
                 d.needsRedraw = true;
@@ -246,14 +261,19 @@ export function useTimelineRender({ state, dispatch, canvasRef, ds, goodFramesRe
             animFrameRef.current = requestAnimationFrame(frame);
         };
 
+        const shown = ds.current;
+        shown.lastFrameTime = 0; // the hidden time is not a slow frame
+        shown.needsWaveformRebuild = true; // the cleanup freed the bitmap
+        shown.needsRedraw = true;
         animFrameRef.current = requestAnimationFrame(frame);
         return () => {
             cancelAnimationFrame(animFrameRef.current);
             peakCacheMap.clear(); // EC10
-            waveformBitmap.current = null;
+            swapBitmap(waveformBitmap, null);
+            shown.followOnShow = shown.isPlaying;
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [active]);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════

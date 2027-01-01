@@ -78,7 +78,7 @@ LibraryManagementSystem -- High-Accuracy Analysis Engine (v2.0)
 - `hint_genre()` — Very rough genre hint from BPM + spectral features.
 - `detect_tempo_changes()` — Tempo-change anchors via change-point detection.
 - `AnalysisEngine` — High-accuracy audio analysis engine producing Rekordbox-compatible output.
-- `  AnalysisEngine.get_executor()`
+- `  AnalysisEngine.get_executor()` — The pool shared with ``AudioAnalyzer``; it replaces a broken inner pool itself.
 - `  AnalysisEngine.shutdown()`
 - `  AnalysisEngine.submit()` — Submit an analysis job to the background worker pool.
 - `  AnalysisEngine.get_status()` — Check the status of an analysis job.
@@ -107,6 +107,18 @@ Stage-E audio extras E1-E8 (docs/LIBRARY_ANALYSIS_HANDOVER.md §3.5 + §5 tier r
 - `find_fpcalc()` — fpcalc on PATH, else $FPCALC_DIR, else the winget AcoustID.Chromaprint package dir.
 - `fingerprint_file()` — E8.
 - `compute_extras()` — E1-E8 on the decoded track.
+
+### `app/analysis_pool.py`
+
+The one process pool for audio analysis; it ends itself when nothing uses it.
+
+- `AnalysisPool` — Executor whose worker processes start on demand and end when idle.
+- `  AnalysisPool.submit()`
+- `  AnalysisPool.result_of()` — ``future.result(timeout)`` whose clock starts when a worker takes the job.
+- `  AnalysisPool.shutdown()` — End the workers now; running jobs finish.
+- `shared_pool()` — The app's analysis pool, the same object on every call.
+- `result_when_run()` — Result of ``future``; ``timeout`` counts from the start of the job, not its submit.
+- `purge_stale_beat_files()` — Remove beat-tracker WAVs that a killed worker left in the temp folder.
 
 ### `app/analysis_settings.py`
 
@@ -432,7 +444,7 @@ LibraryManagementSystem -- Audio Analyzer (Unified Wrapper)
 
 - `fingerprint_pcm_md5()` — MD5 digest of the first 30 s of decoded mono PCM (11025 Hz).
 - `AudioAnalyzer` — Background worker pool for audio analysis.
-- `  AudioAnalyzer.get_executor()`
+- `  AudioAnalyzer.get_executor()` — The pool shared with ``AnalysisEngine``; it replaces a broken inner pool itself.
 - `  AudioAnalyzer.shutdown()`
 - `  AudioAnalyzer.analyze_track()` — Submit an analysis job to the worker pool.
 - `  AudioAnalyzer.get_status()` — Check the status of an ongoing analysis job.
@@ -525,6 +537,7 @@ The app's own per-user data folder, in one place.
 - `  RekordboxXMLDB.xml_path()` — Library file path.
 - `  RekordboxXMLDB.xml_path()`
 - `  RekordboxXMLDB.pending_save()` — True while a mutation is in memory but not yet in the library file.
+- `  RekordboxXMLDB.import_refusal()` — Why this library cannot take the file ``path`` now, None when it can: its own
 - `  RekordboxXMLDB.flush()` — Write pending changes now.
 - `  RekordboxXMLDB.load_xml()` — Replace the library in memory with the file at ``path``.
 - `  RekordboxXMLDB.get_playlist_tracks()`
@@ -549,11 +562,6 @@ The app's own per-user data folder, in one place.
 - `  RekordboxXMLDB.create_smart_playlist()` — Smart playlist (Type=4).
 - `  RekordboxXMLDB.update_smart_playlist()`
 - `  RekordboxXMLDB.evaluate_smart_playlist()` — Apply smart-list criteria → list of matching tracks.
-- `  RekordboxXMLDB.list_mytags()`
-- `  RekordboxXMLDB.create_mytag()`
-- `  RekordboxXMLDB.delete_mytag()`
-- `  RekordboxXMLDB.get_track_mytags()`
-- `  RekordboxXMLDB.set_track_mytags()`
 - `  RekordboxXMLDB.delete_track()`
 - `  RekordboxXMLDB.save_xml()` — Write the library file now, pending debounce or not.
 - `  RekordboxXMLDB.start_empty()` — Become an empty library in ``path`` and write it; ``state`` = the file it replaces.
@@ -566,6 +574,7 @@ The app's own per-user data folder, in one place.
 - `  RekordboxDB.xml_path()`
 - `  RekordboxDB.active_db()`
 - `  RekordboxDB.set_mode()`
+- `  RekordboxDB.loading()` — A load is filling ``tracks``: the count is not final, even while ``loaded`` is True.
 - `  RekordboxDB.load_library()`
 - `  RekordboxDB.unload_library()`
 - `  RekordboxDB.create_new_library()` — Start an empty XML library in ``path``; returns the dated copy of the file it replaced.
@@ -648,6 +657,7 @@ Download Registry — SQLite-based deduplication & analysis history log.
 - `set_names()` — Store the names a download carries now, after the user applied or undid a suggestion.
 - `mark_failed()` — Mark a download as permanently failed.
 - `delete_entry()` — Remove a registry entry (e.g.
+- `delete_finished()` — ``delete_entry`` for a forced re-download: a row in flight stays.
 - `get_history()` — Paginated history log, newest-first.
 - `get_stats()` — Aggregate statistics for the history dashboard widget.
 - `compute_sha256()` — Stream-hash a file with SHA-256.
@@ -826,6 +836,8 @@ external_track_match — shared title/version parsing + fuzzy-match + fingerprin
 - `normalize_title()` — Lowercase, accent-fold, strip non-word punctuation.
 - `extract_title_stem()` — Strip tail variant groups + optional feat.
 - `parse_version_tag()` — Parse the tail version descriptor of ``title`` → :class:`VersionTag` or ``None``.
+- `TitleCore` — A title without upload decoration.
+- `title_core()` — Reduce ``title`` to the name that identifies the recording.
 - `fuzzy_match_with_score()` — Best fuzzy match over ``candidates`` → ``(best_id_or_None, rounded_score)``.
 - `LocalTrackIndex` — Snapshot of a local library, built once per sync / preview, for track matching.
 - `  LocalTrackIndex.n_rows()`
@@ -875,6 +887,7 @@ FolderWatcher — auto-import audio files from user-configured folders.
 - `  FolderWatcher.add()`
 - `  FolderWatcher.remove()`
 - `  FolderWatcher.status()`
+- `  FolderWatcher.library_opened()` — Import the files that were found while no library was open.
 - `get_watcher()`
 - `init_watcher()`
 - `shutdown_watcher()`
@@ -1036,7 +1049,7 @@ The only place in ``app/`` that imports librosa: call ``load_librosa()``.
 - `  LiveRekordboxDB.update_track_path()` — Point a row at its renamed file: ``FolderPath`` (full path) + ``FileNameL``.
 - `  LiveRekordboxDB.update_track_metadata()` — Write ``updates`` to one master.db row.
 - `  LiveRekordboxDB.update_tracks_metadata()` — Write ``updates`` to every row in ``track_ids``, all or nothing.
-- `  LiveRekordboxDB.list_mytags()` — Return all defined MyTag entries as [{id, name}, …].
+- `  LiveRekordboxDB.list_mytags()` — Return the MyTags as [{id, name, group}, …], without the groups themselves.
 - `  LiveRekordboxDB.get_track_mytags()` — Return MyTag IDs assigned to the given track.
 - `  LiveRekordboxDB.create_mytag()` — Create a new MyTag definition.
 - `  LiveRekordboxDB.delete_mytag()`
@@ -1078,7 +1091,6 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `ExportRequest`
 - `BatchReq`
 - `TrackUpdateReq`
-- `MoveReq`
 - `RenameReq`
 - `ScReq`
 - `CueReq`
@@ -1086,7 +1098,6 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `SetReq`
 - `SmartPlReq` — `artist_threshold` is accepted for older clients and ignored — artist
 - `CleanTitlesReq`
-- `DeleteTrackReq`
 - `CreatePlReq`
 - `RenamePlReq`
 - `MovePlReq`
@@ -1194,20 +1205,18 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `stream_audio_file()` — Same response as ``/api/stream``, under the URL DawEngine uses.
 - `MyTagCreateReq`
 - `TrackMyTagsReq`
-- `list_mytags()`
+- `list_mytags()` — MyTags as [{id, name, group}], groups themselves left out.
 - `create_mytag()`
 - `delete_mytag()`
-- `get_track_mytags()`
+- `get_track_mytags()` — MyTags of one track as [{id, name}].
 - `set_track_mytags()`
-- `save_cues()`
-- `save_grid()`
+- `save_cues()` — Store the editor's cues of a library track in the app's own override file.
+- `save_grid()` — Store the editor's beat grid of a library track in the app's own override file.
 - `update_track()` — Edit one track.
 - `batch_up()` — Write the same fields to many tracks, all or nothing.
 - `system_heartbeat()` — Lightweight keep-alive ping.
 - `HealthResponse` — Liveness/readiness payload.
 - `system_health()` — Unauthenticated liveness probe.
-- `del_trk()`
-- `move_t()`
 - `ren_t()` — Bulk smart-rename audio files on disk using a token pattern.
 - `get_tree()`
 - `create_pl()` — Create a playlist (``type`` "1") or folder ("0").
@@ -1250,9 +1259,9 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `format_swap_picker_colors()` — Pioneer Colors with track counts.
 - `format_swap_picker_mytags()` — MyTag list with track counts.
 - `format_swap_picker_subset_counts()` — Cheap pre-dry-run count + total source MB for a library subset.
-- `get_lib_status()`
+- `get_lib_status()` — State of the open library.
 - `get_library_quality_stats()` — Lossless/lossy track counts of the loaded library.
-- `set_lib_mode()`
+- `set_lib_mode()` — Switch between master.db and the XML library and load it (XML: ``rekordbox.xml``).
 - `sync_lib()` — Persist the in-memory library.
 - `LoadLibReq`
 - `get_library_notices()` — What saves of the XML library did unasked (file changed outside, save failed).
@@ -1617,6 +1626,7 @@ Resumable background scan + report / re-format plan assembly.
 - `  QualityScanner.status()`
 - `clear_caches()` — Forget file signatures + directory listings (tests, after file operations).
 - `adopt_moved()` — Move the store rows of renamed or relinked files to the track's new path.
+- `aac_file_kbps()` — Bitrate of an .m4a/.mp4/.aac row, by file size and length.
 - `library_origins()` — ``{store.path_key: origin}`` of the tracks whose file was made from a lossy one.
 - `evaluate_track()` — Report row for one library track (verdict + the facts behind it).
 - `build_report()` — Rows for every track + summary counts (tiers, paper/spectral matrix, flags).
@@ -1851,6 +1861,17 @@ Rules-based "next track" ranking over the local library (feature ``recommender-r
 - `analysis_to_xml_track()` — Convert an AnalysisEngine result into a Rekordbox XML <TRACK> element.
 - `create_rekordbox_xml()` — Wrap track elements in the root DJ_PLAYLISTS Rekordbox XML structure and save.
 
+### `app/sc_library_link.py`
+
+Strict "is this SoundCloud track already in the library?" check for playlist downloads.
+
+- `LibraryHit` — One library track, with what the download task and the registry row show of it.
+- `  LibraryHit.lossless()`
+- `  LibraryHit.good_enough()`
+- `LibraryIndex` — The library by (title, artist).
+- `  LibraryIndex.from_db()` — Of the loaded library; empty (every lookup a miss) when none is loaded.
+- `  LibraryIndex.find()` — The library track to use instead of a download, or None: download.
+
 ### `app/security_compare.py`
 
 Constant-time equality helper for tokens, secrets, HMAC outputs.
@@ -1861,17 +1882,13 @@ Constant-time equality helper for tokens, secrets, HMAC outputs.
 
 *(no module docstring)*
 
-- `XMLProcessor`
-- `  XMLProcessor.clean_tag()`
-- `  XMLProcessor.create_node()`
-- `  XMLProcessor.get_or_create_path()`
-- `  XMLProcessor.process()`
 - `SystemGuard`
 - `  SystemGuard.is_rekordbox_running()`
 - `RenderedEdit` — What became of the library row of a rendered edit; the file itself is written.
 - `AudioEngine`
 - `  AudioEngine.check_ffmpeg()`
 - `  AudioEngine.render_segment()` — Render ``cuts`` into ``EXPORT_DIR/output_filename`` and add it to the library.
+- `  AudioEngine.purge_stale_slices()` — Remove preview slices older than an hour from ``exports/``.
 - `  AudioEngine.slice_audio()`
 - `  AudioEngine.generate_multiband_waveform()` — Generates 3-band waveform data for professional visualization.
 - `FileManager`
@@ -1910,6 +1927,13 @@ Legacy ``app_data.json`` store — READ-ONLY, kept only for a one-shot import.
 
 - `SidecarStorage`
 - `  SidecarStorage.get_artist_link()` — Legacy read.
+
+### `app/slot_queue.py`
+
+A FIFO job queue with a fixed number of worker threads.
+
+- `SlotQueue` — Runs submitted jobs, at most ``limit`` at a time, in the order they came.
+- `  SlotQueue.submit()` — Queue a job and return at once.
 
 ### `app/smart_list_rules.py`
 
@@ -1969,6 +1993,8 @@ SoundCloud API client — playlists, likes, per-artist catalogue, and track sear
 - `AuthExpiredError` — Raised when the SoundCloud OAuth token is invalid or has expired.
 - `RateLimitError` — Raised when the API rate limit is exceeded and retries are exhausted.
 - `NotFoundError` — Raised when a SoundCloud resource is really gone (404), not an auth problem.
+- `PlaylistFetchError` — A playlist's tracks could not be read.
+- `playlist_fetch_error()` — The typed, user-readable form of a failed SoundCloud fetch.
 - `CallBudget` — Hard cap on HTTP calls for one user-initiated run.
 - `  CallBudget.remaining()`
 - `  CallBudget.exhausted()`
@@ -2012,6 +2038,7 @@ SoundCloud OAuth token store + silent refresh (persistent login, Option A).
 - `clear_tokens()` — Logout: remove the blob and the legacy key.
 - `token_status()` — Auth state without token material — safe to return from an HTTP route.
 - `get_access_token()` — A token good for ≥ `min_ttl_s` more seconds, refreshing if needed.
+- `token_for_job()` — `get_access_token` for a job that waited in a queue: a token that works, or an error.
 - `refresh()` — Single-flight refresh.
 - `with_fresh_token()` — Call `fn(token)`; on `AuthExpiredError` refresh once and retry once.
 
@@ -2020,6 +2047,8 @@ SoundCloud OAuth token store + silent refresh (persistent login, Option A).
 SoundCloud Downloader — Dedup-aware download pipeline with two acquisition paths.
 
 - `SoundCloudRateLimited` — SoundCloud still answered 429 after every backoff.
+- `StreamRefusal` — Why a track has no stream to download; the value is the text the user reads.
+- `StreamUnavailable` — No stream this account may download; ``str()`` is the text for the user.
 - `SoundCloudDownloader` — Queue-based manager for SoundCloud downloads.
 - `  SoundCloudDownloader.download_track()` — Queue a track for download.
 - `  SoundCloudDownloader.get_task_status()`
@@ -2045,6 +2074,18 @@ Build a clean exportLibrary_template.db from any Rekordbox-exported USB stick.
 
 - `build_template()` — Build a clean OneLibrary template from the given Rekordbox stick.
 - `main()`
+
+### `app/timeline_render.py`
+
+Mix a Studio edit the way the browser's WAV export does, and name exports safely.
+
+- `RenderCut` — One entry of ``cuts``.
+- `VolumeStep` — From ``start_sec`` on, the whole edit plays at ``vol`` (until the next step).
+- `Region`
+- `TimelinePlan`
+- `build_plan()` — Checked timeline of a request, or None when it uses no timeline field at all.
+- `mix_to_wav()` — Render ``plan`` to a 16-bit WAV inside ``work``; the caller deletes ``work``.
+- `publish()` — Move ``tmp`` to ``wanted`` or the next free "name (2)"; never replaces a file.
 
 ### `app/track_edits/__init__.py`
 
@@ -2143,12 +2184,26 @@ USB artwork extraction + bucketed write to PIONEER/Artwork/.
 - `prune_artwork()` — Delete artwork files no image row of the new database points at.
 - `usb_relative_path()` — Return the relative path string used inside the OneLibrary `image` row.
 
+### `app/usb_cues.py`
+
+Hot cues, loops and memory cues for the USB stick's ANLZ files.
+
+- `TrackCues` — What the library says about one track's cues.
+- `  TrackCues.sig()` — Changes with every cue edit; "" when the source says nothing about cues.
+- `build_cue_tags()` — The cue lists of both files for `anlz_writer` cue dicts; empty lists for no cues.
+- `track_cues()` — The cues of a normalised source track (`app/library_source.py`).
+- `apply_cues()` — `files` (suffix -> bytes) with their cue lists replaced by `tags`.
+- `has_cues()` — Does any of these cue lists hold an entry?
+- `failed_load_warning()` — The sync result's line for `failed` tracks with `known=False`.
+- `stick_cue_tags()` — Track id -> the cue lists its ANLZ on the stick holds now.
+
 ### `app/usb_history.py`
 
 Play history a player recorded on a stick, kept across a re-sync.
 
 - `StickDbUnreadable` — rbox cannot read the stick's exportLibrary.db: whether it held plays is unknown.
 - `path_key()` — Compare key for a stick path: one spelling per file on FAT32 / exFAT.
+- `rooted_key()` — `path_key` of a path below the stick's root, with or without the leading slash.
 - `HistoryEntry` — One play: list and content row it points at.
 - `StickHistory` — What the stick's exportLibrary.db held before the sync touched it.
 - `  StickHistory.lists()` — Lists with a play in them; folders and empty lists do not count.
@@ -2156,6 +2211,7 @@ Play history a player recorded on a stick, kept across a re-sync.
 - `SlotPlan` — Content row per track on a kept stick DB.
 - `read_stick_history()` — History lists, plays and content rows of the stick DB, or None.
 - `read_cover_images()` — Cover of the content rows at `keys` (`path_key`s): key -> (image id, image path).
+- `recorded_paths()` — `known[i]` where it is the place of track i on the stick, else "".
 - `plan_slots()` — Give each track the stick row that already holds its file.
 - `set_aside()` — Move the stick DB to `folder` before the template replaces it; the new name, or "".
 - `StickOrigin` — Who wrote the library on a stick, and why rbox could not read it ("" when it did).
@@ -2175,14 +2231,18 @@ USB Device Manager for Rekordbox Editor Pro.
 
 - `StickNotConnectedError` — The profile's stick is not in a fresh scan; its stored drive letter must not be used.
 - `StickUnclearError` — The stored drive hangs and another drive has the id: that one may be an image copy.
+- `NoStickToInitializeError` — Nothing is at the drive or folder that should get a new library.
 - `DuplicateStickIdError` — Two connected volumes share a serial (one is an image of the other): no way to pick.
+- `StickSwappedError` — During a sync the drive stopped being the stick the sync was started for.
 - `refuse_reason_for_format()` — Why ``drive`` must not be formatted, or None if it may be.
 - `locked_sync()` — Req 24: Prevent concurrent access via explicit lock file.
 - `UsbDetector` — Scans Windows drives for Rekordbox-formatted USB devices.
+- `  UsbDetector.read_device_id()` — Id of what is mounted on this drive root right now, None when nothing answers.
 - `  UsbDetector.is_rekordbox_usb()` — Check if a drive has a PIONEER/rekordbox structure.
 - `  UsbDetector.scan()` — Scan all removable drives and return Rekordbox USB info.
 - `  UsbDetector.rescan()` — Scan without the cache.
 - `  UsbDetector.find_connected()` — The one device with this id in a fresh scan, None when absent.
+- `  UsbDetector.only_hit()` — The one device with this id among `devices`, None when absent.
 - `  UsbDetector.is_hanging()` — True when the last scan got no answer from this drive (``F:`` or ``F:\``).
 - `  UsbDetector.initialize_usb()` — Creates the PIONEER/rekordbox directory structure on the drive.
 - `UsbProfileManager` — Manages per-device sync profiles stored on disk.
@@ -2197,6 +2257,7 @@ USB Device Manager for Rekordbox Editor Pro.
 - `  UsbProfileManager.save_settings()`
 - `  UsbProfileManager.get_usb_contents()` — Fetches tracks from both Library One (DeviceSQL) and Library Legacy (Legacy PDB/XML).
 - `UsbSyncEngine` — Smart sync engine that performs diff-based synchronization
+- `  UsbSyncEngine.check_stick()` — Raises StickSwappedError when the drive no longer holds the expected stick.
 - `  UsbSyncEngine.calculate_diff()` — What a sync would change on the stick.
 - `  UsbSyncEngine.sync_collection()`
 - `  UsbSyncEngine.sync_playlists()`
@@ -2252,6 +2313,7 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `  TrackPlan.stick_target()` — What the stick holds after a rewrite.
 - `  TrackPlan.kept_anlz()` — ANLZ categories whose stick tags a rewrite keeps (not synced, or stick-side change).
 - `Plan`
+- `  Plan.cue_warnings()` — For a sync of the cues, or one that rewrites the ANLZ files all the same.
 - `  Plan.count()`
 - `  Plan.conflicts()`
 - `  Plan.alike()` — Values both sides now hold that differ from the baseline.
@@ -2353,6 +2415,7 @@ What players recorded on a stick: played tracks per session, and which of them a
 - `StickPlays` — All sessions with a play in them, and every track row of the stick.
 - `session_date()` — ISO date in a list name ("2026-12-19", "20261219"), None without a valid one.
 - `stick_root()` — `E:` means the root of the drive, not the current folder on it.
+- `is_root_of()` — `drive` (``E:``, ``E:/`` or a folder) and `usb_root` are the same place.
 - `read_stick_plays()` — Every session on the stick.
 - `library_tracks()` — The library's tracks the way the play-count diff compares them.
 - `NewPlays` — The stick's plays against the library: what a sync would add.
@@ -2550,16 +2613,27 @@ Load an uploaded Rekordbox XML as the XML library (``POST /api/xml/import``).
 - `fetchTrackBeatGrid()` — Rekordbox beat grid of one track, `[{ time (s), bpm, beat }]` — a saved editor grid wins over the l…
 - `exportRekordboxXml()` — Write Rekordbox XML into the backend's `exports/` folder (`POST /api/rekordbox/export`).
 
+### `frontend/src/api/apiSessionRestart.test.js`
+
+node --test frontend/src/api/apiSessionRestart.test.js The real axios instance of api.js against a small HTTP server whose session token ch…
+
 ### `frontend/src/api/backendRestart.js`
 
 Restart the Python backend and move the UI over to the new process.
 
-- `BACKEND_RESTARTED_EVENT()` — DOM event on window after the UI switched to a restarted backend.
 - `BACKEND_EXITED_EVENT()` — Tauri event: the sidecar ended without being asked to (src-tauri/src/main.rs).
-- `BACKEND_EXITED_TOAST_ID()` — Toast id of the "backend stopped" hint; a successful restart closes it.
-- `isTauriWindow()`
 - `waitForBackend()` — Resolves to `true` once the backend answers `/api/system/health`, `false` after BACKEND_WAIT_TIMEOU…
 - `restartBackend()` — Restart the backend; resolves to `true` once the UI talks to the new process.
+
+### `frontend/src/api/backendRestart.test.js`
+
+waitForBackend and the session token: a page opened before the backend runs must send its first calls with the token of the backend that ca…
+
+### `frontend/src/api/baseUrl.js`
+
+Address of the backend: absolute in the Tauri window, '' in a browser (the dev server passes /api on, see vite.config.js).
+
+- `apiBaseUrl()` — Address of the backend: absolute in the Tauri window, '' in a browser (the dev server passes /api o…
 
 ### `frontend/src/api/metadataFixer.js`
 
@@ -2593,6 +2667,14 @@ Offset paging for GET /api/quality/report: the route serves at most PAGE_MAX row
 
 fetchRowPages: the quality view's "Show more" grew one request's `limit` past the route's PAGE_MAX = 2000 and got 422 from 2100 rows on (re…
 
+### `frontend/src/api/restoreLibrary.js`
+
+restoreLibrary — put a restarted backend back into the UI's library mode and XML file.
+
+- `withPageCount()` — The status as the page gets it.
+- `watchLibraryRestore()` — Call before asking for the library status.
+- `restoreLibrary()` — @param {object} api axios instance @param {object} ui @param {string} ui.mode library mode of the U…
+
 ### `frontend/src/api/scRefreshClassification.js`
 
 scRefreshClassification — what a failed `POST /api/soundcloud/refresh` means.
@@ -2603,6 +2685,35 @@ scRefreshClassification — what a failed `POST /api/soundcloud/refresh` means.
 ### `frontend/src/api/scRefreshClassification.test.js`
 
 node --test frontend/src/api/scRefreshClassification.test.js Pure predicate — no DOM, no axios, no resolver needed (the import carries its …
+
+### `frontend/src/api/sessionRecovery.js`
+
+sessionRecovery — carry on after the backend was restarted from outside the UI.
+
+- `isSessionRejection()` — export const SESSION_REJECTED_DETAIL = 'Unauthorized';
+- `createSessionRecovery()` — @param {object} deps @param {() => Promise<string>} deps.readToken - token of the running backend, …
+
+### `frontend/src/api/sessionRecovery.test.js`
+
+node --test frontend/src/api/sessionRecovery.test.js A backend restarted from outside the page must not leave the page on the old token: a …
+
+### `frontend/src/api/sessionToken.js`
+
+Where the session token of the running backend comes from, and what the UI does
+
+- `BACKEND_RESTARTED_EVENT()` — DOM event on window after the UI switched to a restarted backend.
+- `BACKEND_EXITED_TOAST_ID()` — Toast id of the "backend stopped" hint; a successful restart closes it.
+- `isTauriWindow()`
+- `invokeTauri()`
+- `readCurrentToken()` — The token of the backend that runs now, or '' while there is none yet.
+- `adoptToken()` — export function switchToToken(token) { setSessionToken(token); setBootstrapFailed(false); toast.dis…
+
+### `frontend/src/api/trackEdits.js`
+
+Cue and loop edits of the Track-Editor page, kept by the app itself.
+
+- `fetchTrackEdits()` — export const editLibraryOf = (status) => status?.loaded ?
+- `cueEditClient()` — export const fetchEditedTracks = async (config) => (await api.get('/api/track-edits', config)).data;
 
 ### `frontend/src/audio/AudioRegion.js`
 
@@ -2623,8 +2734,9 @@ AudioRegion - Core data structure for non-destructive audio editing Each region 
 
 DawEngine — Web Audio API Playback Engine Manages AudioContext lifecycle, audio loading, and region-based playback.
 
+- `IDLE_SUSPEND_MS()` — An open output stream keeps the audio device busy; close it after this long without playback.
 - `getAudioContext()` — ─── AUDIO CONTEXT LIFECYCLE ─────────────────────────────────────────────────── Get or create the A…
-- `resumeContext()` — Resume the AudioContext.
+- `resumeContext()` — Start waking the AudioContext.
 - `dispose()` — Dispose of the AudioContext and clear resources.
 - `loadAudio()` — Load and decode an audio file into an AudioBuffer.
 - `clearCache()` — Clear the audio buffer cache.
@@ -2634,6 +2746,10 @@ DawEngine — Web Audio API Playback Engine Manages AudioContext lifecycle, audi
 - `isPlaying()` — Check if currently playing.
 - `renderTimeline()` — ─── OFFLINE RENDERING (EXPORT) ──────────────────────────────────────────────── Render the timeline…
 - `audioBufferToWav()` — Convert an AudioBuffer to a 16-bit PCM WAV ArrayBuffer.
+
+### `frontend/src/audio/DawEngine.test.js`
+
+DawEngine with a fake AudioContext and a clock the test moves by hand.
 
 ### `frontend/src/audio/DawState.js`
 
@@ -2759,6 +2875,19 @@ selectionReducer — region selection set and time-range selection.
 transportReducer — playhead, BPM, zoom/scroll, snap-grid, edit-mode, project metadata, and audio-source actions.
 
 - `transportReducer()` — transportReducer — playhead, BPM, zoom/scroll, snap-grid, edit-mode, project metadata, and audio-so…
+
+### `frontend/src/audio/trackCues.js`
+
+Cues of a library track in the Studio: from GET /api/track/{id}/cues into DAW state, and the markers Auto-Cue sets.
+
+- `hasMemoryCueAt()` — export const memoryCue = (time, name = 'Memory') => ({ name, time, ...MEMORY_CUE_RGB });
+- `trackCuesToState()` — function toCuePoint(raw) { const isSaved = raw?.HotCueNum !== undefined; const position = isSaved ?
+- `loadTrackCues()` — The cues of one track as DAW state.
+- `autoCueMarkers()` — Auto-Cue: a memory cue on the first downbeat and on every 16th bar after it, to the end of the edit.
+
+### `frontend/src/audio/trackCues.test.js`
+
+Library cues -> DAW state, and the markers of Auto-Cue.
 
 ### `frontend/src/components/analysisDepth.js`
 
@@ -2913,6 +3042,20 @@ node --import ./frontend/src/components/artistHub/useArtistCatalogue.test.resolv
 
 useArtistDetailActions — the click handlers of the artist detail view.
 
+### `frontend/src/components/confirmDefaultButton.test.js`
+
+Which button of the confirm dialog has the focus when it opens, so what a Space or Enter that was meant for the view behind it does.
+
+### `frontend/src/components/daw/clipboardGuards.js`
+
+Would a paste or duplicate change the timeline at all?
+
+- `canDuplicate()` — Would a paste or duplicate change the timeline at all?
+
+### `frontend/src/components/daw/clipboardGuards.test.js`
+
+Run from the project root: node --test frontend/src/components/daw/clipboardGuards.test.js
+
 ### `frontend/src/components/daw/dawProjectFlow.test.js`
 
 Load, rename and save in the DAW: the real useDawProject + useTrackLoader + dawReducer + .rbep serialiser, wired as in DjEditDaw.
@@ -2943,6 +3086,25 @@ shortcutMatch — pure key handling for the DJ Edit DAW shortcuts: combo matchin
 
 Tests for the DAW shortcut key handling (shortcutMatch.js).
 
+### `frontend/src/components/daw/timeline/bitmapSwap.js`
+
+Put `next` into the ref and free the bitmap it replaces.
+
+- `swapBitmap()` — Put `next` into the ref and free the bitmap it replaces.
+
+### `frontend/src/components/daw/timeline/lodStep.js`
+
+Level of detail (LOD) of the timeline waveform, picked from the frame time.
+
+- `MIN_LOD()` — Level of detail (LOD) of the timeline waveform, picked from the frame time.
+- `MAX_LOD()`
+- `GOOD_FRAME_MS()` — export const LATE_FRAME_MS = 22;
+- `lodStep()` — export const PAUSE_MS = 250; export const GOOD_FRAMES_TO_REFINE = 60; /** @param {number} level cur…
+
+### `frontend/src/components/daw/timeline/lodStep.test.js`
+
+*(no module docstring)*
+
 ### `frontend/src/components/daw/timeline/useTimelineEvents.js`
 
 useTimelineEvents — Event-handler layer for DawTimeline Owns: - Hit-testing for cue flags (hot + memory) - Mouse down/move/up handlers (cli…
@@ -2962,6 +3124,16 @@ useTimelineRender — Rendering layer for DawTimeline Owns: - State-sync effect 
 - `RULER_HEIGHT()` — ─── CONSTANTS ──────────────────────────────────────────────────────────────────
 - `PHASE_METER_HEIGHT()`
 - `useTimelineRender()` — ─── HOOK ─────────────────────────────────────────────────────────────────────── Drives the canvas …
+
+### `frontend/src/components/daw/timeline/useTimelineRender.test.js`
+
+Runs the real render hook with a fake clock: React, the audio engine and the canvas are stubs, so what counts is when the loop asks for fra…
+
+### `frontend/src/components/daw/useBrowserTracks.js`
+
+useBrowserTracks — the rows of the DAW browser's track list.
+
+- `useBrowserTracks()` — @param {string} libraryKey - `libraryKeyOf` the App's library status, '' without a library @returns…
 
 ### `frontend/src/components/daw/useDawKeyhandlers.js`
 
@@ -3098,7 +3270,9 @@ node:test — `node --test frontend/src/components/format-swap/rollbackCopy.test
 
 File rows of the import view against the backend's GET /api/import/tasks snapshot.
 
-- `rowFromTask()` — export const runningTaskIds = (ids, tasks) => new Set([...ids].filter((id) => !TERMINAL.has(tasks[i…
+- `LOST_TASK_TEXT()`
+- `countMissing()` — export const runningTaskIds = (ids, tasks) => new Set([...ids].filter((id) => !TERMINAL.has(tasks[i…
+- `rowFromTask()` — export const lostRow = (row) => ({ ...row, status: 'lost', error: LOST_TASK_TEXT }); // Every non-t…
 
 ### `frontend/src/components/import/importTasks.test.js`
 
@@ -3120,6 +3294,17 @@ fixerModel — the pure half of the metadata-fixer view (no React, no axios), so
 ### `frontend/src/components/metadataFixer/fixerModel.test.js`
 
 node --test frontend/src/components/metadataFixer/fixerModel.test.js The selection rules of the metadata-fixer view.
+
+### `frontend/src/components/phraseBatchPoll.js`
+
+What a failed GET /api/phrase/batch/status means for the poll loop of usePhraseBatch.
+
+- `PHRASE_JOB_LOST_TEXT()` — What a failed GET /api/phrase/batch/status means for the poll loop of usePhraseBatch.
+- `isPhraseJobLost()` — True when asking again is pointless: jobs live in the backend's memory, so a 404 stays a 404.
+
+### `frontend/src/components/phraseBatchPoll.test.js`
+
+node --test frontend/src/components/phraseBatchPoll.test.js Which failed status request ends the poll of a phrase batch.
 
 ### `frontend/src/components/shared/contextMenuModel.js`
 
@@ -3143,6 +3328,21 @@ Side effects shared by context-menu items: clipboard, Explorer, external links.
 
 - `copyText()`
 - `MENU_ACTIONS()` — export async function revealPath(path) { try { await api.post('/api/file/reveal', { path }); return…
+
+### `frontend/src/components/shared/menuStack.js`
+
+Open context menus, bottom to top (no React, no DOM globals at import, so node:test can
+
+- `MENU_SELECTOR()`
+- `isInputInMenu()` — export const layerZ = (depth) => (depth > 0 ?
+- `readTextFor()` — Clipboard text for the field `el`, or null if the field is gone by the time it arrives: a permissio…
+- `menusToClose()` — The menus `event` closes, top first.
+- `createMenuStack()` — One set of listeners for all open menus: with one set per menu, closing the top one would let the s…
+- `menuStack()`
+
+### `frontend/src/components/shared/menuStack.test.js`
+
+Which open context menu closes on which event.
 
 ### `frontend/src/components/shared/seededWaveform.js`
 
@@ -3178,10 +3378,28 @@ Item builders for every right-click menu in the app (shared/ContextMenu.jsx rend
 Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a
 
 - `MEMORY_COLOR()` — Cues and loops as wavesurfer regions: a hot cue is a line with a flag, a memory cue a small triangl…
-- `slotLetter()`
 - `buildMarkers()` — export function cueColor(cue) { if (Array.isArray(cue.rgb)) return css(cue.rgb); if (cue.slot < 0) …
 - `namesThatFit()` — Ids of the hot cues whose name fits before the next flag at `pxPerSec`.
 - `drawMarkers()` — Draws the markers on the regions plugin of a wave that is `ready` (before that a region lands at 0).
+
+### `frontend/src/components/trackEditor/cueModel.js`
+
+Edits of a track's cue list (`cues.items` of /api/track-edits), pure.
+
+- `HOT_CUE_SLOTS()` — Edits of a track's cue list (`cues.items` of /api/track-edits), pure.
+- `MEMORY_SLOT()`
+- `MAX_CUES()`
+- `MAX_NAME()`
+- `END_TOLERANCE_MS()` — Rekordbox knows the length in whole seconds; a cue may sit this far behind it.
+- `slotLetter()`
+- `newCueId()`
+- `sameCues()` — export const lastPosition = (durationS) => durationS > 0 ?
+- `withReadonly()` — `items` with the read-only cues of `source`.
+- `addCue()` — New hot cue (`slot` 0-7) or memory cue (`slot` -1), with `out_ms` as a loop.
+
+### `frontend/src/components/trackEditor/cueModel.test.js`
+
+*(no module docstring)*
 
 ### `frontend/src/components/trackEditor/editorKeys.js`
 
@@ -3194,7 +3412,9 @@ Key matching of the Track-Editor page.
 
 Pure helpers of the Track-Editor page: times, list order, grid and status texts.
 
-- `openIndex()` — export function formatClock(seconds) { const ms = Math.max(0, Math.round((Number(seconds) || 0) * 1…
+- `formatBeats()` — export function formatClock(seconds) { const ms = Math.max(0, Math.round((Number(seconds) || 0) * 1…
+- `editorTrackId()`
+- `openIndex()` — Index of the open track `id` in the shown order, or -1.
 - `neighbourIndex()` — Index of the track `dir` (-1 / 1) steps from the open one in the shown order, or -1.
 - `openStep()` — What opening `next` changes while track `openId` is shown.
 - `libraryKeyOf()` — Key of the loaded library, '' without one.
@@ -3202,8 +3422,48 @@ Pure helpers of the Track-Editor page: times, list order, grid and status texts.
 - `followLibrary()` — `{ last, now, serial }` after the library key became `key`.
 - `flattenPlaylists()` — export function refreshRows(rows, library) { const byId = new Map((library || []).map((t) => [edito…
 - `gridNotice()` — export function gridEntries(grid) { if (grid?.state !== 'ok') return []; return (grid.items || []).…
-- `sourceLabel()` — export function cueNotice(cues, none) { if (!cues || cues.state === 'loading') return 'Cues loading…
-- `needsPoll()` — export const isSettled = (state, attempt) => state.attempt === attempt && (state.status === 'error'…
+- `canEditCues()` — export function cueNotice(cues, none) { if (!cues || cues.state === 'loading') return 'Cues loading…
+- `withLocalCues()` — export const isDiscarding = (entry) => entry.op === 'discard' && (entry.status === 'waiting' || ent…
+- `isBaseChanged()` — Rekordbox changed the cues after they were edited here.
+- `editStatus()` — Line in the header: `{ text, tone, detail, action }`.
+- `editedTracks()` — Stored edits (`rows` of `GET /api/track-edits`) with what the save queue knows better: Map of track…
+- `isSettled()` — export function sourceLabel(edits, libraryMode) { if (!edits) return ''; const { cues, grid } = edi…
+- `failedRead()` — State of the page after a GET for `trackId` failed; `last` is the one before.
+
+### `frontend/src/components/trackEditor/editorStore.js`
+
+The one save queue and the one undo history of the app: they outlive a track change and
+
+- `editHistory()`
+- `historyKey()`
+- `saveQueue()`
+
+### `frontend/src/components/trackEditor/history.js`
+
+Undo / redo of the cue lists, one line per `key` (library and track), kept while the app runs.
+
+- `createHistory()` — Undo / redo of the cue lists, one line per `key` (library and track), kept while the app runs.
+
+### `frontend/src/components/trackEditor/loopModel.js`
+
+Loop and beat arithmetic of the Track-Editor page, pure.
+
+- `BEAT_LOOP_LENGTHS()` — Loop and beat arithmetic of the Track-Editor page, pure.
+- `BEAT_LOOP_DEFAULT()`
+- `NO_LOOP()`
+- `nearestBeat()` — function beatBefore(beats, time) { let low = 0; let high = beats.length; while (low < high) { const…
+- `timeAtBeat()` — export function beatPosition(beats, time) { const i = intervalAt(beats, beatBefore(beats, time)); r…
+- `beatLoop()` — export const hasTempo = (beats) => (beats?.length ??
+- `stepLength()` — export function loopBeats(beats, loop) { if (loop.in === null || loop.out === null || !hasTempo(bea…
+- `setLoopIn()` — export function resizeLoop(beats, loop, dir, duration) { const now = loopBeats(beats, loop); if (no…
+- `leavesLoop()` — export function setLoopOut(loop, time) { if (loop.in === null) return { error: 'Set the loop start …
+- `pointAt()` — export const engineOut = (loop, duration) => duration ?
+
+### `frontend/src/components/trackEditor/markerDrag.js`
+
+Dragging a cue on the wave with the pointer.
+
+- `makeDraggable()` — Lets `handle` (a flag or triangle) drag its cue at `start` (s).
 
 ### `frontend/src/components/trackEditor/openTrackEditor.js`
 
@@ -3212,9 +3472,32 @@ Window event that opens a track on the Track-Editor page.
 - `OPEN_TRACK_EDITOR_EVENT()` — Window event that opens a track on the Track-Editor page.
 - `openTrackEditor()` — export const EDITOR_LIST_PREFIX = 'track-editor:'; export const isEditorList = (playlistId) => Stri…
 
+### `frontend/src/components/trackEditor/saveQueue.js`
+
+Saves the cue lists of the Track-Editor page (`/api/track-edits`), pure: client, storage
+
+- `PASSING()` — No answer at all, or one that says nothing about the edit: a dead session or a backend that is star…
+- `createSaveQueue()`
+
+### `frontend/src/components/trackEditor/saveQueue.test.js`
+
+*(no module docstring)*
+
 ### `frontend/src/components/trackEditor/trackEditor.test.js`
 
 *(no module docstring)*
+
+### `frontend/src/components/trackEditor/useCueEditing.js`
+
+What the user does to the cue list of the open track.
+
+- `useCueEditing()` — What the user does to the cue list of the open track.
+
+### `frontend/src/components/trackEditor/useEditedTracks.js`
+
+Tracks of the open library with a cue edit in this app: Map of track id to `{ rev, unsaved }`, the same Map until one is added or removed.
+
+- `useEditedTracks()` — Tracks of the open library with a cue edit in this app: Map of track id to `{ rev, unsaved }`, the …
 
 ### `frontend/src/components/trackEditor/useTrackEditorKeys.js`
 
@@ -3244,6 +3527,17 @@ Builds the beat array used for grid rendering + snap-to-grid.
 
 - `computeBeats()` — Builds the beat array used for grid rendering + snap-to-grid.
 
+### `frontend/src/components/waveform/frameLoop.js`
+
+Animation-frame loop that runs only while the player plays.
+
+- `createFrameLoop()` — Animation-frame loop that runs only while the player plays.
+- `followPlayer()` — Ties `loop` to a WaveSurfer: runs while it plays, one frame per position change while it rests, not…
+
+### `frontend/src/components/waveform/frameLoop.test.js`
+
+Run: node --test frontend/src/components/waveform/frameLoop.test.js
+
 ### `frontend/src/components/waveform/persistence.js`
 
 localStorage auto-save (cuts + cues, keyed by track.id)
@@ -3259,6 +3553,16 @@ localStorage auto-save (cuts + cues, keyed by track.id)
 - `buildPreviewBuffer()` — --- Utility: Build Preview Buffer (Async with Splicing) ---
 - `bufferToWave()` — --- Helper: Buffer to Blob ---
 
+### `frontend/src/components/waveform/releasePlayer.js`
+
+Frees everything a WaveSurfer with `backend: 'WebAudio'` holds.
+
+- `releasePlayer()` — Destroys `ws` and closes its audio context.
+
+### `frontend/src/components/waveform/releasePlayer.test.js`
+
+Run: node --test frontend/src/components/waveform/releasePlayer.test.js
+
 ### `frontend/src/components/waveform/useEditPersistence.js`
 
 localStorage auto-save + restore for per-track edits (cuts + hot cues).
@@ -3269,7 +3573,7 @@ localStorage auto-save + restore for per-track edits (cuts + hot cues).
 
 Owns the slave WaveSurfers that render the LOW/MID/HIGH bands from precomputed peaks.
 
-- `useMultibandLayers()` — Owns the slave WaveSurfer instances that render the LOW/MID/HIGH bands, plus the RAF sync loop that…
+- `useMultibandLayers()` — Owns the slave WaveSurfer instances that render the LOW/MID/HIGH bands, plus the frame loop that ke…
 
 ### `frontend/src/components/waveform/useVisualPreview.js`
 
@@ -3296,22 +3600,29 @@ Imperative editing + hotkey wiring extracted from WaveformEditor.
 Frontend-wide constants.
 
 - `HEARTBEAT_INTERVAL_MS()` — Frontend-wide constants.
-- `LIBRARY_STATUS_INTERVAL_MS()` — Polling cadence for the library load-status check during boot.
+- `LIBRARY_STATUS_INTERVAL_MS()` — Polling cadence for the library load-status check while a load runs: the overlay should clear the m…
+- `LIBRARY_STATUS_IDLE_INTERVAL_MS()`
 - `BACKEND_WAIT_POLL_MS()` — Waiting for the backend to answer (boot read of the remembered mode, restart without the desktop su…
 - `BACKEND_WAIT_TIMEOUT_MS()`
 - `BACKEND_HEALTH_TIMEOUT_MS()` — Axios timeout of one /api/system/health probe during that wait.
-- `RENDER_API_TIMEOUT_MS()` — Axios timeout for server-side audio render (/api/audio/render → FFmpeg).
+- `BOOT_ESCAPE_DELAY_MS()` — How long the start screen waits before it offers "Choose a mode" as a way out.
+- `RENDER_SLOW_NOTICE_MS()` — Server-side audio render (/api/audio/render): the request itself has no timeout, see utils/renderRe…
+- `RENDER_DOWNLOAD_TIMEOUT_MS()` — Axios timeout for fetching the finished file from /exports.
 - `LIBRARY_NOTE_TOAST_MS()` — Toast time for "file saved, but not in the library: <reason>" - longer than the default because the…
 - `BLOB_URL_REVOKE_DELAY_MS()` — Delay before we revoke a generated blob: URL after triggering a download.
 - `TOAST_DURATION_LONG_MS()` — Duration for long-form error toasts that the user needs time to read (full failure paths in DAW / e…
 - `AUDIO_IMPORT_TIMEOUT_MS()` — Axios timeout for the synchronous audio-import endpoint (/api/audio/import → full analysis pipeline…
 - `IMPORT_TASK_POLL_INTERVAL_MS()` — Poll cadence for /api/import/tasks while one or more uploaded files are still being analysed in the…
+- `IMPORT_TASK_LOST_AFTER_POLLS()` — So many answers in a row without a task, and its row stops waiting: the tracker forgets everything …
 - `IMPORT_CONVERT_DEFAULT_TARGET()` — Import panel "Convert on import" defaults: AIFF (CDJ-native lossless, the download default too) and…
 - `IMPORT_CONVERT_DEFAULT_KBPS()`
 - `FILE_TYPE_REPAIR_TRIAL_COUNT()` — AIFF type code repair (Format Converter): tracks of a trial run, and the axios timeout of a start r…
 - `FILE_TYPE_REPAIR_START_TIMEOUT_MS()`
 - `FILE_TYPE_REPAIR_SECONDS_PER_TRACK()` — Measured on a library copy with the app in use meanwhile: 2868 tracks took 699 s.
 - `XML_IMPORT_TIMEOUT_MS()` — Axios timeout for sending a Rekordbox XML (/api/xml/import: upload + load; /api/xml/clean/upload: u…
+- `LIBRARY_LIST_TIMEOUT_MS()` — Track list and playlist tree of the open library (utils/loadRetry.js).
+- `LIBRARY_LIST_ATTEMPTS()`
+- `LIBRARY_LIST_RETRY_DELAY_MS()`
 - `XML_CLEAN_POLL_MS()` — XML Cleaner: poll cadence of the scan / write job (a 265 MB library reads in 6 s), polls that may f…
 - `XML_CLEAN_MAX_POLL_FAILURES()`
 - `XML_CLEAN_PREVIEW_DELAY_MS()`
@@ -3356,13 +3667,19 @@ Frontend-wide constants.
 - `USB_METADATA_SYNC_TIMEOUT_MS()` — Axios timeout for the USB metadata sync (POST /api/usb/sync sync_type=metadata).
 - `USB_STICK_READ_TIMEOUT_MS()` — Axios timeouts for calls that first scan every drive for the picked stick (up to 4 s, twice when a …
 - `USB_STICK_WRITE_TIMEOUT_MS()`
+- `USB_SYNC_NOTICE_TOAST_MS()` — How long the toast of a USB sync stays that failed or ended with warnings (lost play history, skipp…
 - `METADATA_SYNC_CONFLICT_ROWS()` — Conflict rows the metadata sync result lists before "+ N more".
 - `TRACK_EDITOR_ZOOM_STEPS()` — Track-Editor page: zoom steps of the wave (px per second) and how often it asks again while the bac…
 - `TRACK_EDITOR_ZOOM_DEFAULT()`
 - `TRACK_EDITOR_POLL_MS()`
+- `TRACK_EDITOR_RETRY_MS()` — Saving of its cue edits: pause before each automatic retry (the last one repeats), and how long clo…
+- `TRACK_EDITOR_CLOSE_FLUSH_MS()`
 - `LIBRARY_NOTICES_INTERVAL_MS()` — XML library: poll of GET /api/library/notices (file replaced by another program, save failed), how …
 - `LIBRARY_NOTICE_TOAST_MS()`
 - `LIBRARY_NOTICE_SEEN_KEY()`
+- `SYNC_MISSING_MAX_ROWS()` — Missing tracks one SoundCloud sync result row lists before "+N weitere".
+- `MATCH_INSPECTOR_MAX_ROWS()` — Matches the match inspector renders before "+N weitere"; its filter searches all of them.
+- `SC_SYNC_TIMEOUT_MS()` — Axios timeout for SoundCloud sync, sync-all, merge and the match preview.
 
 ### `frontend/src/config/tagTaxonomy.js`
 
@@ -3457,6 +3774,33 @@ Stale-token check of the 401 handler in api/api.js: a request sent before a back
 
 AudioBandAnalyzer Splits an AudioBuffer into 3 frequency bands (Rekordbox-style): - Low: < 400 Hz (Bass / Kick / Punch) - Mid: 400 Hz - 200…
 
+### `frontend/src/utils/analysisOutcome.js`
+
+What POST /api/track/{id}/analyze-full answered, for the track row and the toast.
+
+- `analysisOutcome()` — What POST /api/track/{id}/analyze-full answered, for the track row and the toast.
+
+### `frontend/src/utils/analysisOutcome.test.js`
+
+A library in classic notation keeps it.
+
+### `frontend/src/utils/closeFlush.js`
+
+What has to be saved before the app closes.
+
+- `flushBeforeClose()` — export function registerCloseFlush(flush) { flushes.add(flush); return () => flushes.delete(flush);…
+
+### `frontend/src/utils/dialogKeys.js`
+
+What a keydown means while a confirm dialog is open.
+
+- `dialogKeyAction()` — What a keydown means while a confirm dialog is open.
+- `tabTarget()` — Where Tab has to go so that the focus stays in the dialog.
+
+### `frontend/src/utils/dialogKeys.test.js`
+
+*(no module docstring)*
+
 ### `frontend/src/utils/downloadFormat.js`
 
 SoundCloud download format (setting `sc_download_format`, Settings > Export).
@@ -3479,6 +3823,7 @@ Default "keep" track of a duplicate group (DuplicateView "Auto (best quality)").
 - `mergeConfirmText()` — const mergedMembers = (group, keepPath, removePaths, maxRows) => { const members = (group?.duplicat…
 - `liveMergeConfirmText()` — const staysText = (s = {}) => [ s.my_tags?.length && `My Tags ${names(s.my_tags)}`, s.rating && `ra…
 - `playsByPath()` — export const mergeSummary = ({ entries_moved = 0, entries_dropped = 0, plays_added = 0 }) => [ `${c…
+- `scanEndNote()` — Note under a scan that ended without a result; `last` = the earlier scan on screen again.
 
 ### `frontend/src/utils/duplicateMaster.test.js`
 
@@ -3512,10 +3857,46 @@ Window event for library rows a Utilities tool or an import (useAnnounceImports)
 - `announceLibraryTracksChanged()` — Tells every listener that library rows changed or were added.
 - `onLibraryTracksChanged()` — Calls `handler(changes)` on every announcement; `changes` is an empty list when the announcer did n…
 - `reloadOnLibraryTracksChanged()` — Re-reads the one item a view has open (the Artist Hub's artist page) on every announcement, and not…
+- `LIBRARY_SWITCHED_EVENT()`
+- `announceLibrarySwitched()` — Tells the App that another library is open now, or none: Settings > Library switched the mode ('xml…
 
 ### `frontend/src/utils/libraryEvents.test.js`
 
 The Library view and the Artist Hub re-read their lists after Smart Rename / Batch Comment (PR #135 review: renamed rows kept the old path,…
+
+### `frontend/src/utils/libraryStatus.js`
+
+What the App shows for an answer of GET /api/library/status.
+
+- `isForeignMode()` — What the App shows for an answer of GET /api/library/status.
+- `nextLibraryStatus()` — The next status after `answer`.
+
+### `frontend/src/utils/libraryStatus.test.js`
+
+The top-bar track count ends at the backend's final number, not at a partial one.
+
+### `frontend/src/utils/libraryStatusPoll.js`
+
+How often the app asks GET /api/library/status while no library is loaded, and when an answer counts as news.
+
+- `SAME_LOADING_TEXT_LIMIT()` — The backend keeps the last "Loading: <playlist>" text when a load fails half-way.
+- `statusPollDelay()` — export const sameStatus = (prev, next) => { if (!prev || !next) return next; const keys = Object.ke…
+- `skipStatusPoll()` — Only the slow stage rests while the window is hidden.
+- `startStatusPoll()` — Asks again and again until the returned function is called.
+
+### `frontend/src/utils/libraryStatusPoll.test.js`
+
+node --test frontend/src/utils/libraryStatusPoll.test.js The library status poll: what counts as news, how often it asks, and that it never…
+
+### `frontend/src/utils/loadRetry.js`
+
+Loads a list again when the backend did not answer in time.
+
+- `loadWithRetry()` — const canRetry = (err) => { if (err?.code === 'ERR_CANCELED') return false; const status = err?.res…
+
+### `frontend/src/utils/loadRetry.test.js`
+
+Library lists are asked for again when the backend was too busy to answer.
 
 ### `frontend/src/utils/log.js`
 
@@ -3533,6 +3914,17 @@ Open a web link outside the app: the system browser in Tauri, a new tab in the b
 ### `frontend/src/utils/openExternal.test.js`
 
 node:test — `node --test frontend/src/utils/openExternal.test.js`
+
+### `frontend/src/utils/playerState.js`
+
+Mini-player decisions without the DOM (components/Player.jsx).
+
+- `pauseCounts()` — Does this `pause` mean that the user (media key, headset, system) paused the track?
+- `rememberPlayer()` — export const playCounts = (audio) => Boolean(audio) && !audio.paused && !audio.error; // The player…
+
+### `frontend/src/utils/playerState.test.js`
+
+playerState: which play / pause events of the <audio> element set the button, and what the mini-player takes up again after the editor or t…
 
 ### `frontend/src/utils/pollUntil.js`
 
@@ -3553,6 +3945,8 @@ Ranking mode without the DOM: what the view shows for a queue, and what a save d
 - `followRow()` — The value of one edit field after a batch turned the open row `before` into `after`: an edit that i…
 - `rankingScreen()` — export const emptyQueueText = (sourceTotal, mode) => { if (sourceTotal === 0) return 'This source h…
 - `changedMyTags()` — export const queueProgress = (index, total) => { if (total <= 0) return { label: '0 tracks', percen…
+- `hasUnsavedEdits()` — True when the edit fields or My Tags differ from the loaded track.
+- `createLeaveGuard()` — export const DISCARD_QUESTION = { title: 'Discard changes?', message: 'Your changes to this track a…
 - `createSaveGate()` — One save at a time, across source changes: a save outlives the queue it started in.
 - `saveRankedTrack()` — Writes one ranked track.
 - `spaceAction()` — What the Space key does in the Ranking view: 'save' (and next track), 'swallow' for the auto-repeat…
@@ -3577,7 +3971,7 @@ Boot auto-open of the remembered library mode.
 Smart-rename preview: mirror of `app/smart_rename.py:build_name`.
 
 - `RENAME_TOKENS()` — Smart-rename preview: mirror of `app/smart_rename.py:build_name`.
-- `buildRenameName()` — File stem for `track` under `pattern`; '' when nothing usable is left.
+- `buildRenameName()` — const lacksTag = (track, pattern) => ['Artist', 'Title'].some( (field) => pattern.includes(`%${fiel…
 - `renamePreviewRow()` — Preview row for `track` under `pattern`.
 
 ### `frontend/src/utils/renamePattern.test.js`
@@ -3594,6 +3988,28 @@ What POST /api/audio/render answered, in words for the user.
 
 *(no module docstring)*
 
+### `frontend/src/utils/renderPayload.js`
+
+What the export dialog sends to POST /api/audio/render, and the name it saves under.
+
+- `timelineCuts()` — What the export dialog sends to POST /api/audio/render, and the name it saves under.
+- `numberedName()` — export const volumeSteps = (volumeData) => (Array.isArray(volumeData) ?
+- `saveUnderFreeName()` — Saves under `firstName`, or the next free "name (2)" of `baseName`; returns the name used.
+
+### `frontend/src/utils/renderPayload.test.js`
+
+*(no module docstring)*
+
+### `frontend/src/utils/renderRequest.js`
+
+POST /api/audio/render, the one way both export dialogs start it.
+
+- `requestRender()` — Render an edit and wait for the backend's answer, however long it takes.
+
+### `frontend/src/utils/renderRequest.test.js`
+
+Behaves like the axios client: 30 ms default timeout, 0 = none.
+
 ### `frontend/src/utils/rowOverrides.js`
 
 Local edits of the track table (rating, colour, BPM/Key) without the DOM: an id -> {base, fields, merged} map instead of writes into the `t…
@@ -3607,6 +4023,17 @@ Local edits of the track table (rating, colour, BPM/Key) without the DOM: an id 
 
 rowOverrides: an edit made in the table survives a batch rename / comment of the same row, a reload of the list still drops it.
 
+### `frontend/src/utils/scDownloadTask.js`
+
+The single-track download of the SoundCloud view: which task it is, and when it is loaded.
+
+- `startedTaskId()` — // Until the file is here.
+- `urlAfterStart()` — export const isLoadingTask = (task) => LOADING_STATES.has(task?.status);
+
+### `frontend/src/utils/scDownloadTask.test.js`
+
+node --test frontend/src/utils/scDownloadTask.test.js
+
 ### `frontend/src/utils/settingsEvents.js`
 
 settingsEvents — app-wide notice that /api/settings was saved.
@@ -3617,6 +4044,21 @@ One sound at a time: a view that starts to play says so, the others pause.
 
 - `SOUND_STARTED_EVENT()` — One sound at a time: a view that starts to play says so, the others pause.
 - `announceSoundStart()`
+
+### `frontend/src/utils/startView.test.js`
+
+Opening a library shows Playlists, but a page the user picks while it loads stays.
+
+### `frontend/src/utils/syncResults.js`
+
+What the SoundCloud sync result panel shows.
+
+- `trackCountLabel()` — export function soundcloudLink(raw) { const href = safeExternalUrl(raw); if (!href) return null; co…
+- `syncResultRow()` — export function capRows(list, maxRows) { return { shown: list.slice(0, maxRows), hiddenCount: Math.…
+
+### `frontend/src/utils/syncResults.test.js`
+
+node:test — `node --test frontend/src/utils/syncResults.test.js`
 
 ### `frontend/src/utils/theme.js`
 
@@ -3670,6 +4112,36 @@ Sort helpers for TrackTable.
 
 *(no module docstring)*
 
+### `frontend/src/utils/usbSettingsStick.js`
+
+The stick USB Settings opens with: the first connected one that is registered, because only its values can be read; else any connected one,…
+
+- `defaultStickId()` — The stick USB Settings opens with: the first connected one that is registered, because only its val…
+
+### `frontend/src/utils/usbSettingsStick.test.js`
+
+USB Settings: which stick is preselected, and what an unregistered one says.
+
+### `frontend/src/utils/useLibraryTrack.js`
+
+A track the App holds outside the views (mini-player, the pick for the Studio).
+
+- `useLibraryTrack()` — A track the App holds outside the views (mini-player, the pick for the Studio).
+
+### `frontend/src/utils/useLibraryTrack.test.js`
+
+node --test frontend/src/utils/useLibraryTrack.test.js
+
+### `frontend/src/utils/useShownPlayback.js`
+
+The play state of a view that stays mounted while another tab is open (main.jsx KEEP_ALIVE_VIEWS).
+
+- `useShownPlayback()` — The play state of a view that stays mounted while another tab is open (main.jsx KEEP_ALIVE_VIEWS).
+
+### `frontend/src/utils/useShownPlayback.test.js`
+
+node --test frontend/src/utils/useShownPlayback.test.js
+
 ### `frontend/src/utils/xmlCleaner.js`
 
 Texts and picks of the XML Cleaner (backend: app/xml_cleaner).
@@ -3692,7 +4164,8 @@ Texts and picks of the XML Cleaner (backend: app/xml_cleaner).
 
 Opening and creating XML libraries (standalone mode) without losing one.
 
-- `openStandaloneLibrary()` — Opening and creating XML libraries (standalone mode) without losing one.
+- `switchToXmlMode()` — Opening and creating XML libraries (standalone mode) without losing one.
+- `openStandaloneLibrary()` — Open the app's own library file, creating it only when the backend reports it missing.
 - `createEmptyLibrary()` — Start an empty library.
 
 ### `frontend/src/utils/xmlLibrary.test.js`
@@ -3713,6 +4186,10 @@ Toast body for a backend that ended without being asked to (hooks/useBackendLife
 
 *(no module docstring)*
 
+### `frontend/src/components/BootScreen.jsx`
+
+Start screen: covers the app until it is decided whether the remembered library mode opens or the user picks one (utils/rememberedMode.js).
+
 ### `frontend/src/components/ConfirmModal.jsx`
 
 Module-level subscriber registry so a single mounted <ConfirmModalRoot />
@@ -3722,7 +4199,7 @@ Module-level subscriber registry so a single mounted <ConfirmModalRoot />
 
 ### `frontend/src/components/DownloadManagerView.jsx`
 
-Stage pipeline (in execution order) — covers BOTH SC-DL and local-import
+*(no module docstring)*
 
 ### `frontend/src/components/DuplicateView.jsx`
 
@@ -3830,6 +4307,10 @@ Listen to progress events from Rust
 ### `frontend/src/components/SoundCloudView.jsx`
 
 PRIVACY: do not hold the actual OAuth token in React state — the real
+
+### `frontend/src/components/SyncResultsPanel.jsx`
+
+Result of a SoundCloud sync: one row per playlist.
 
 ### `frontend/src/components/ToastContext.jsx`
 
@@ -4051,15 +4532,19 @@ WaveformMiniCanvas — Reusable lightweight canvas waveform renderer Shared acro
 
 ### `frontend/src/components/trackEditor/CueList.jsx`
 
-*(no module docstring)*
+Memory cues and memory loops, plus hot cues past H that have no pad.
 
 ### `frontend/src/components/trackEditor/CuePads.jsx`
+
+Hot cues A-H.
+
+### `frontend/src/components/trackEditor/EditorHeader.jsx`
 
 *(no module docstring)*
 
 ### `frontend/src/components/trackEditor/EditorTrackList.jsx`
 
-Track list of the page: the Collection, one playlist, or the list a track was opened from elsewhere (`opened`: `{ tracks, playlistId, seria…
+*(no module docstring)*
 
 - `COLLECTION()`
 - `OPENED()`
@@ -4212,6 +4697,7 @@ In-memory stand-ins for what the DAW hooks talk to in `dawProjectFlow.test.js`: 
 - `prompts()`
 - `questions()`
 - `toasts()`
+- `cues()`
 - `engine()`
 - `arrived()` — export function hold(key) { let release; const gate = new Promise((resolve) => { release = resolve;…
 - `waveformLevel()` — const pass = (key) => { const point = held.get(key); if (!point) return undefined; point.arrived = …
@@ -4219,6 +4705,12 @@ In-memory stand-ins for what the DAW hooks talk to in `dawProjectFlow.test.js`: 
 - `promptModal()` — PromptModal
 - `confirmModal()` — ConfirmModal
 - `toast()`
+
+### `frontend/src/utils/reactHook.test.helper.mjs`
+
+Runs a hook in the real React (react-dom) without a browser, for tests about batching and effect order, which the fake runtime of the artis…
+
+- `mountHook()` — Mounts `useHook(props)`.
 
 
 ## src-tauri/src/ — Rust Desktop Wrapper
@@ -4427,7 +4919,7 @@ Unit tests for AnalysisDBWriter — the values it writes into Rekordbox master.d
 - `test_key_names_match_the_minor_set_of_a_real_library()`
 - `test_key_id_to_name_unknown()`
 - `test_anlz_rel_path_follows_rekordbox_uuid_layout()`
-- `test_update_cache_bpm_key_beatgrid_shape()` — _update_cache mirrors the master.db write: BPM float, Camelot key, and a
+- `test_update_cache_bpm_key_beatgrid_shape()` — _update_cache mirrors the master.db write: BPM float, the library's key name, and a
 - `test_master_db_bpm_is_centi_bpm_int()` — master.db stores BPM as int(round(bpm*100)) — guard the scaling contract.
 - `test_update_db_writes_master_db_inside_db_write_lock()` — The analysis write is a full-row ``update_content``: re-read and write must both
 - `test_skip_check_never_calls_the_aborting_rbox_path_helpers()` — BPM from tags, no AnalysisDataPath: the old check killed the sidecar here.
@@ -4437,6 +4929,7 @@ Unit tests for AnalysisDBWriter — the values it writes into Rekordbox master.d
 - `test_track_without_an_analysis_data_path_is_refused_before_any_dsp()`
 - `test_failed_dat_write_leaves_master_db_untouched()`
 - `test_writes_into_the_recorded_dir_then_flags_the_row()`
+- `test_result_and_cache_carry_the_key_name_master_db_got()` — The row on screen takes ``library_key``; ``key`` ("Am") is not what a Camelot
 - `test_analysed_flag_fits_rbox_c_long_column()` — The old 0xFFFFFFFF raised OverflowError inside rbox, so BPM and key never landed
 - `test_refused_db_write_is_an_error_result_and_leaves_the_cache()`
 - `test_update_db_raises_for_a_missing_row()`
@@ -4557,6 +5050,28 @@ Tests for app/analysis_extras.py: E1-E8 on synthetic signals, the A1 tier rule a
 - `test_compute_extras_mono_input_and_empty_native_fallback()`
 - `test_compute_extras_block_failure_is_isolated()`
 - `test_compute_extras_unsupported_shape_never_raises()`
+
+### `tests/test_analysis_pool.py`
+
+The shared analysis pool: one pool, two workers, gone when idle.
+
+- `bench()`
+- `test_both_getters_hand_out_the_same_pool()`
+- `test_never_more_than_two_workers()`
+- `test_nothing_starts_before_the_first_job()`
+- `test_workers_end_after_the_idle_time_and_come_back()`
+- `test_an_open_job_keeps_the_workers()`
+- `test_a_new_job_cancels_the_idle_timer()`
+- `test_a_failed_and_a_cancelled_job_count_as_done()`
+- `test_shutdown_ends_the_workers_but_not_the_pool()`
+- `test_a_broken_pool_is_replaced_and_its_jobs_are_not_counted()`
+- `test_a_pool_that_breaks_during_submit_is_replaced()`
+- `test_waiting_in_line_never_times_out()`
+- `test_a_result_comes_through_the_wait()`
+- `test_workers_that_are_all_stuck_are_ended()` — Else every later job would wait in line for good, without a timeout.
+- `test_finished_tasks_are_capped_and_running_ones_stay()`
+- `test_a_failed_temp_write_leaves_no_file()`
+- `test_only_old_beat_files_are_purged()`
 
 ### `tests/test_analyze_db_routes.py`
 
@@ -5544,6 +6059,7 @@ Artist-Hub sidecar schema tests (T-3 — app/artist_store/schema.py).
 - `  TestWriteLocking.test_reads_do_not_take_the_lock()`
 - `  TestWriteLocking.test_concurrent_writers_do_not_lose_rows()`
 - `  TestWriteLocking.test_a_failed_write_rolls_back_and_frees_the_database()` — A writer that raised must not leave its transaction open on the thread.
+- `test_parallel_first_requests_open_a_new_store()` — The Artists page sends several requests at once; the file does not exist yet.
 
 ### `tests/test_artist_sync.py`
 
@@ -5639,6 +6155,9 @@ Tests for app/audio_tags.py — native tag write-back (mutates user files → HI
 - `test_one_lock_per_file_whatever_the_spelling()`
 - `test_write_tags_unsupported_and_missing()`
 - `test_flac_tag_roundtrip()`
+- `test_mp4_key_roundtrip()`
+- `test_mp4_key_replaces_another_spelling()`
+- `test_the_cover_is_labelled_as_what_it_is()`
 
 ### `tests/test_auth.py`
 
@@ -5803,8 +6322,13 @@ Tests for scripts/changelog_assemble.py: changelog.d/ fragments -> CHANGELOG.md.
 scripts/ci_test_parts.py: the CI parts hold every test file exactly once.
 
 - `parts()`
+- `ci_parts()` — The matrix line of the job python-lint-test, the only place with the number of parts.
 - `test_every_file_is_in_exactly_one_part()`
 - `test_heavy_files_are_spread_and_a_stale_weight_loses_no_file()`
+- `test_every_file_in_the_table_exists()`
+- `test_the_ci_matrix_counts_from_one_without_a_gap()`
+- `test_the_slowest_ci_part_is_near_the_average_or_a_single_file()`
+- `test_a_part_prints_its_files_and_beside_them_the_expected_time()`
 - `test_a_lost_and_a_doubled_test_are_named()`
 - `test_check_fails_when_a_part_misses_a_file()`
 - `test_part_out_of_range_is_refused()`
@@ -5878,6 +6402,8 @@ Round-trip tests for the cue / beatgrid sidecar persistence.
 - `  TestEndpointsNoLongerFiveHundred.test_cue_save_route()`
 - `  TestEndpointsNoLongerFiveHundred.test_grid_save_route()`
 - `  TestEndpointsNoLongerFiveHundred.test_cue_save_still_requires_auth()`
+- `  TestEndpointsNoLongerFiveHundred.test_unknown_track_is_refused_and_nothing_written()` — 999999999 used to answer success and land in the override file.
+- `  TestEndpointsNoLongerFiveHundred.test_failed_write_is_not_a_200()` — The editor shows "saved" for every 200, whatever ``status`` says.
 
 ### `tests/test_data_dir.py`
 
@@ -6263,6 +6789,8 @@ Duplicate scan routes: start returns at once, one scan at a time, cancel, latest
 - `test_finished_scan_serves_the_librarys_current_play_counts()`
 - `test_latest_without_scans_is_null()`
 - `test_old_finished_jobs_are_pruned()`
+- `test_latest_names_the_last_result_when_the_newest_scan_has_none()`
+- `test_cancelled_scans_never_push_out_the_last_result()`
 - `test_scan_task_ending_without_status_does_not_block_next_scan()`
 
 ### `tests/test_export_waits_for_beatgrids.py`
@@ -6365,6 +6893,7 @@ external_track_match unit tests (external-track-match-unified-module T-1, T-3..T
 - `test_parse_version_tag_bootleg_synonyms_map_to_bootleg()`
 - `test_parse_version_tag_captures_year_modifier()`
 - `test_parse_version_tag_compound_extended_remix()`
+- `test_parse_version_tag_named_mix_keeps_its_own_label()`
 - `test_parse_version_tag_trailing_dash()`
 - `test_parse_version_tag_all_labels_canonical()`
 - `test_fuzzy_match_exact_normalised_title_short_circuits()`
@@ -6374,6 +6903,19 @@ external_track_match unit tests (external-track-match-unified-module T-1, T-3..T
 - `test_fuzzy_match_unknown_length_never_vetoes()`
 - `test_fuzzy_match_with_score_equivalence_to_sc_baseline()` — T13: 50 queries recorded from the SC sync engine BEFORE T-10 moved its matcher here.
 - `test_local_track_index_equals_brute_force_with_lengths()` — Small vocabulary: many same-title tracks, equal ratios and veto hits at once.
+- `test_decorated_upload_hits_the_plain_local_track()`
+- `test_decorated_local_title_hits_too()`
+- `test_other_version_never_shares_the_core()`
+- `test_core_needs_both_lengths_and_a_small_gap()`
+- `test_generic_core_needs_the_agreeing_artist()`
+- `test_two_core_candidates()`
+- `test_same_uploader_with_another_short_title_is_a_miss()`
+- `test_shared_suffix_does_not_make_two_titles_alike()`
+- `test_slip_in_the_version_word_still_matches()`
+- `test_title_core_drops_only_the_decoration()`
+- `test_title_core_keeps_a_name_that_looks_like_a_code()`
+- `test_dash_part_that_only_counts_keeps_the_name_in_front()`
+- `test_index_equals_brute_force_on_decorated_titles()`
 - `test_soundcloud_engine_uses_the_module_index()` — T-10: the SC engine keeps no matcher of its own.
 - `test_titles_corpus_header_matches_module()`
 - `test_titles_corpus_rows_are_well_formed()`
@@ -6898,6 +7440,13 @@ Library-Health lists (/api/insights/low_quality|lost|no_artwork) answer light ro
 - `library()`
 - `test_health_list_is_light_and_complete()`
 - `test_health_routes_run_in_the_threadpool()`
+- `limits()` — The rates by origin, empty unless a test fills them.
+- `threshold()`
+- `test_low_quality_lists_weak_aac_with_its_real_rate()`
+- `test_low_quality_keeps_aac_256_out_whatever_its_row_says()`
+- `test_low_quality_leaves_aac_it_cannot_measure_to_the_row()`
+- `test_low_quality_aac_follows_the_users_threshold()`
+- `test_low_quality_origin_limit_still_lists_a_good_m4a()`
 
 ### `tests/test_library_measure_anlz.py`
 
@@ -7034,6 +7583,8 @@ Cue loading in `app.live_database`.
 - `test_cue_for_an_unknown_track_is_ignored()`
 - `test_unparsable_mirror_row_does_not_abort_the_rest()`
 - `test_both_sources_failing_is_logged_not_raised()`
+- `test_the_mirror_says_which_tracks_it_has_a_row_for()` — No row is not "no cues"; an empty list is (Rekordbox writes one after a deletion).
+- `test_the_newest_cue_edit_of_a_track_is_kept()`
 
 ### `tests/test_live_import_analysis.py`
 
@@ -7076,6 +7627,10 @@ Live MyTag writes: report failure, keep the cache equal to master.db, hold db_lo
 - `test_written_changes_update_every_cached_view_under_db_lock()`
 - `test_partial_failure_keeps_what_was_written()`
 - `test_route_reports_a_failed_write()`
+- `test_list_leaves_groups_out_and_names_the_group_of_each_tag()`
+- `test_format_swap_picker_counts_tags_without_groups()`
+- `test_a_group_cannot_be_assigned()`
+- `test_xml_library_refuses_mytag_writes_and_reads_empty()` — The Rekordbox XML has no field for MyTags: they were gone after a restart.
 
 ### `tests/test_live_playlist_b11.py`
 
@@ -7281,6 +7836,10 @@ metadata-fixer apply/revert tests (T5 — app/metadata_fixer/applier.py).
 - `test_a_restore_that_did_not_land_stays_pending()`
 - `test_abort_stops_before_the_next_write()`
 - `test_revert_without_tag_writes_counts_the_files_left()`
+- `xml_library()` — The real library facade in XML mode on a small file.
+- `test_xml_row_is_journalled_with_its_id_and_reverted()`
+- `test_xml_row_without_an_artist_attribute_can_be_reverted()`
+- `test_the_image_id_of_a_live_row_is_its_own()`
 
 ### `tests/test_metadata_fixer_detector.py`
 
@@ -7347,6 +7906,7 @@ Metadata-fixer routes (T2 scan + CSV, T6 apply / revert / runs / jobs — app/ma
 - `test_second_job_while_one_runs_is_409()`
 - `test_artist_merge_runs_are_neither_listed_nor_reverted()`
 - `test_unknown_job_is_404()`
+- `test_xml_rows_with_only_a_lower_case_id_are_scanned_fixed_and_reverted()`
 
 ### `tests/test_metadata_fixer_schema.py`
 
@@ -7716,10 +8276,13 @@ Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable sca
 - `test_stop_with_every_worker_mid_decode_ends_stopped()` — All workers leave together on stop; one of them must still close the scan.
 - `test_tool_failure_codes_are_not_file_problems()`
 - `test_ffprobe_that_cannot_start_reports_a_tool_error()`
+- `stalled()`
+- `waits()`
 - `test_ffprobe_timeout_returns_when_a_child_of_ffprobe_keeps_its_pipes()` — The ffprobe timeout holds although a child of the killed ffprobe keeps the pipes.
 - `test_find_lossy_original_skips_backups_deleted_since_the_listing()`
 - `test_measure_file_raises_tool_failure()` — PC run 2026-12-07: ffprobe that never started -> 56 files stored as undecodable (D).
 - `test_clear_caches_drops_listings_right_after_boot()` — CI 2026-12-23: a runner booted under LISTING_TTL_S ago kept the listing it should drop.
+- `test_decode_times_out_when_its_budget_is_used_up()` — Not before DECODE_TIMEOUT_S and not later, on a clock that only the test moves.
 - `test_decode_that_writes_nothing_times_out_and_stops()` — An ffmpeg that writes nothing is killed at the decode timeout and on stop.
 - `test_decode_returns_when_a_child_of_the_decoder_keeps_its_pipes()` — Stop and timeout return at once although a child of the killed decoder holds the pipes.
 - `test_a_decoder_left_running_by_a_stop_gets_a_closed_pipe_and_ends()` — The real decoder behind a killed wrapper fails its next write after a stop and exits.
@@ -7736,6 +8299,13 @@ Quality audit A-D: spectrum measurement, tier rules, flags, store, resumable sca
 - `test_decode_profile_through_ffmpeg()`
 - `test_spectrogram_png()`
 - `test_spectrogram_labels_do_not_overlap()` — Cutoff 21.1 kHz sits 12 px above the 20.5 kHz line (PC check 2026-12-02).
+
+### `tests/test_quality_audit_xml_rows.py`
+
+Quality-audit routes find library rows that carry ``id`` (XML mode) as well as ``ID``.
+
+- `test_track_lookup_in_a_row_list_reads_both_id_keys()`
+- `test_track_lookup_in_a_dict_finds_an_xml_row()`
 
 ### `tests/test_quality_origins.py`
 
@@ -7942,7 +8512,7 @@ Same library, seed and options: same rows in the same order.
 - `test_nothing_fits()`
 - `test_streaming_tracks_follow_the_hide_setting()`
 - `test_edits_count_at_once()`
-- `test_mytags_of_an_xml_library()`
+- `test_an_xml_library_has_no_mytags()`
 - `test_mytags_of_a_live_library()`
 - `test_log_one_line_per_answer()`
 - `test_log_can_be_switched_off()`
@@ -8040,6 +8610,35 @@ Rekordbox intelligent lists (live mode) follow Rekordbox's operator codes.
 - `test_rekordbox_property_names()`
 - `test_stock_date_in_the_last()`
 
+### `tests/test_release_files.py`
+
+Local release script and Release workflow: no stale backend, and texts that match the files.
+
+- `run_powershell()`
+- `call()`
+- `put()` — A file at ``T0 + age`` seconds.
+- `settle()` — Creating files gave the folders the current time: set them back to ``T0``.
+- `tree()` — Backend sources at T0, sidecar 100 s later, installers 200 s later.
+- `test_script_is_ascii()` — Windows PowerShell 5.1 reads a file without BOM as ANSI: a UTF-8 dash ended a string there.
+- `test_script_does_not_claim_a_signature()`
+- `test_workflow_offers_only_the_linux_files_it_builds()`
+- `test_workflow_calls_every_installer_unsigned()`
+- `test_fresh_sidecar_passes()`
+- `test_newer_source_is_refused_with_both_dates()`
+- `test_deleted_module_is_noticed()`
+- `test_bytecode_cache_does_not_count()` — Only the files in ``__pycache__`` are ignored.
+- `test_fresh_placeholder_is_refused()` — CI and dev checkouts put an empty file there so that Tauri compiles.
+- `test_missing_source_or_sidecar_is_no_pass()`
+- `test_newest_installer_is_taken_and_an_old_one_refused()`
+- `git()`
+- `release()` — Runs a copy of the script in ``tree``; returns exit code, output and the ``gh`` calls.
+- `snapshot()`
+- `test_dry_run_changes_nothing()`
+- `test_stale_sidecar_stops_before_anything_happens()`
+- `test_placeholder_sidecar_stops_before_anything_happens()`
+- `test_old_installer_is_not_published()`
+- `test_release_run_reaches_the_upload()` — git reports to stderr when the tag is new and on every push: that must not end the script.
+
 ### `tests/test_render_library_row.py`
 
 The library row a DAW render adds must point at the rendered file and carry its name.
@@ -8053,7 +8652,7 @@ The library row a DAW render adds must point at the rendered file and carry its 
 - `test_failed_row_write_answers_no_id()`
 - `test_row_created_but_not_filled_is_reported_as_incomplete()`
 - `test_refused_analysis_columns_are_reported()` — The live writer only logs this failure and still returns the id.
-- `test_second_export_to_the_same_file_adds_no_second_row()`
+- `test_second_export_makes_a_second_file_and_a_second_row()`
 - `test_unsaved_xml_library_takes_the_row_back()`
 - `test_xml_mode_never_scans_for_rekordbox()`
 
@@ -8113,6 +8712,33 @@ SoundCloud sync matcher: the indexed matcher answers exactly like the old brute 
 - `test_import_soundcloud_api_does_not_load_numpy()`
 - `test_index_still_matches_after_lazy_import()`
 
+### `tests/test_sc_playlist_queue.py`
+
+A playlist download: limited parallel work, no second import, SoundCloud's order.
+
+- `db()`
+- `downloader()`
+- `pipeline()` — Network, analysis and import faked with random run times; the queues are real.
+- `test_thirty_tracks_never_pass_the_limits_and_a_crash_frees_its_slot()`
+- `test_a_single_track_goes_before_the_waiting_playlist()`
+- `test_a_second_click_starts_nothing_twice_and_adds_nothing()`
+- `test_a_waiting_track_gets_its_token_when_it_starts()` — A token lives about an hour; the last tracks of a long list wait longer.
+- `test_without_a_token_nothing_is_downloaded()` — Going on without it took the lossy stream for an offered original.
+- `test_a_track_in_flight_for_one_list_lands_in_the_other_one_too()`
+- `test_force_leaves_a_row_in_flight()`
+- `test_force_drops_a_finished_row()`
+- `test_only_a_certain_match_in_good_quality_counts()`
+- `test_an_aac_file_counts_with_its_real_rate()` — Rekordbox stores 1411 for every .m4a, also for one of 96 kbps.
+- `test_an_mp3_inside_a_wav_counts_with_its_real_rate()` — The row says 1411 and the extension lossless; the format tag says MP3.
+- `origin_store()`
+- `test_a_file_made_from_a_lossy_one_counts_with_the_rate_of_its_original()`
+- `test_a_better_copy_wins_over_a_lossless_file_made_from_an_mp3()`
+- `test_a_library_track_is_linked_and_not_downloaded()`
+- `test_linking_never_holds_up_the_request()` — 60 links in the request took about 10 s, the UI's request timeout.
+- `test_a_failed_link_is_not_shown_as_linked()`
+- `test_the_users_own_entries_and_moves_keep_their_order()`
+- `test_an_import_retry_card_names_the_format_of_the_file()`
+
 ### `tests/test_sc_playlist_sync.py`
 
 SoundCloud playlist sync: findings of the PC test on the real library (2026-11-29).
@@ -8138,8 +8764,50 @@ SoundCloud playlist sync: findings of the PC test on the real library (2026-11-2
 - `  TestDownloadPlaylistRoute.playlist()`
 - `  TestDownloadPlaylistRoute.gate()`
 - `  TestDownloadPlaylistRoute.test_registry_hits_are_counted_apart()`
+- `  TestDownloadPlaylistRoute.test_capped_likes_are_told()`
+- `  TestDownloadPlaylistRoute.test_unreadable_likes_are_no_empty_playlist()`
+- `  TestDownloadPlaylistRoute.test_the_jobs_get_a_token_source_and_not_a_token()`
 - `  TestDownloadPlaylistRoute.test_force_has_no_registry_hits()`
 - `  TestDownloadPlaylistRoute.test_rows_the_gate_works_on_are_no_registry_hits()` — Never imported: the gate retries the import (file there) or downloads anew
+
+### `tests/test_sc_sync_missing.py`
+
+SoundCloud sync: which tracks are missing, all likes, and the true reason of a failed fetch.
+
+- `sc()`
+- `db()`
+- `post()`
+- `TestMissingList`
+- `  TestMissingList.test_names_every_missing_track_in_sc_order()`
+- `  TestMissingList.test_is_there_when_nothing_matches()`
+- `TestLikes`
+- `  TestLikes.many_likes()`
+- `  TestLikes.test_view_keeps_its_cap_and_says_so()`
+- `  TestLikes.test_exactly_at_the_cap_is_not_truncated()`
+- `  TestLikes.test_sync_loads_all_of_them()`
+- `  TestLikes.test_preview_loads_all_of_them()`
+- `  TestLikes.test_preview_names_the_page_limit()`
+- `  TestLikes.test_the_page_limit_is_named()`
+- `  TestLikes.test_shared_likes_entry_stays_unchanged()`
+- `  TestLikes.test_download_keeps_the_cap_and_says_so()`
+- `TestFailedFetch`
+- `  TestFailedFetch.test_client_raises_the_true_reason()`
+- `  TestFailedFetch.test_an_empty_playlist_is_no_failure()`
+- `  TestFailedFetch.test_expired_login_stays_one()`
+- `  TestFailedFetch.test_one_failing_playlist_does_not_end_sync_all()`
+- `  TestFailedFetch.test_failing_likes_do_not_end_sync_all()`
+- `  TestFailedFetch.test_expired_login_is_401()`
+- `  TestFailedFetch.test_preview_and_download_name_the_reason()`
+- `TestUnreadableAnswer`
+- `  TestUnreadableAnswer.test_likes_are_not_called_empty()`
+- `  TestUnreadableAnswer.test_a_later_likes_page_cuts_the_list_with_a_note()`
+- `  TestUnreadableAnswer.test_no_likes_at_all_stay_a_readable_empty_list()`
+- `  TestUnreadableAnswer.test_a_playlist_that_is_not_json_does_not_end_sync_all()`
+- `TestMerge`
+- `  TestMerge.originals()`
+- `  TestMerge.test_failed_fetch_changes_nothing()`
+- `  TestMerge.test_failed_reread_keeps_the_originals()` — No match in either source: an empty "required" set used to pass the check.
+- `  TestMerge.test_good_merge_still_deletes_the_originals()`
 
 ### `tests/test_security_compare.py`
 
@@ -8230,10 +8898,6 @@ Tests for `app/services.py`.
 - `  TestSystemGuard.test_handles_none_name()` — psutil sometimes returns `name=None` for kernel-level processes.
 - `  TestSystemGuard.test_handles_missing_name_key()` — If the info dict somehow lacks the 'name' key, skip the proc.
 - `  TestSystemGuard.test_returns_false_on_empty_iter()`
-- `TestCleanTag` — `clean_tag` strips REMOVE_STRINGS markers and collapses whitespace.
-- `  TestCleanTag.test_clean_tag_pairs()`
-- `  TestCleanTag.test_clean_tag_none_input()` — Passing None must return empty string (defensive — used in
-- `  TestCleanTag.test_repeated_removal()` — Both markers in one string are both stripped.
 - `TestSettingsAtomicSave` — The save path is atomic: tmp file + os.replace.
 - `  TestSettingsAtomicSave.test_save_writes_complete_json()`
 - `  TestSettingsAtomicSave.test_save_leaves_no_tmp_files()`
@@ -8250,6 +8914,15 @@ Tests for `app/services.py`.
 - `  TestLabelPlaylistsRerun.test_second_run_changes_nothing()`
 - `  TestLabelPlaylistsRerun.test_newly_labelled_track_is_added_and_nothing_removed()`
 - `  TestLabelPlaylistsRerun.test_failed_playlist_write_is_reported()`
+- `TestFfmpegTimeLimit` — A stuck ffmpeg ends with a typed error instead of blocking render or slice for ever.
+- `  TestFfmpegTimeLimit.ffmpeg()` — Fake ffmpeg: `-version` answers, cut number ``hang_at`` writes a part and hangs.
+- `  TestFfmpegTimeLimit.test_check_reports_a_stuck_ffmpeg_as_missing()`
+- `  TestFfmpegTimeLimit.test_render_raises_and_leaves_no_file()`
+- `  TestFfmpegTimeLimit.test_render_keeps_an_older_export_of_the_same_name()`
+- `  TestFfmpegTimeLimit.test_slice_raises_and_leaves_no_file()`
+- `  TestFfmpegTimeLimit.test_a_file_that_was_there_before_is_never_removed()`
+- `  TestFfmpegTimeLimit.test_every_call_has_a_limit_from_the_end_of_its_segment()`
+- `  TestFfmpegTimeLimit.test_limit_has_a_minimum_and_a_cap()`
 
 ### `tests/test_settings_caps.py`
 
@@ -8295,6 +8968,17 @@ Shutdown paths flush coalesced XML saves before os._exit / os.execv.
 - `test_calls_flush_and_logs_failure()`
 - `test_flush_exception_never_escapes()`
 - `test_graceful_shutdown_flushes_before_exit()`
+
+### `tests/test_slice_audio.py`
+
+Preview slices in ``exports/``: they go away again, the user's own files never do.
+
+- `exports()`
+- `source()`
+- `test_two_slices_in_the_same_millisecond_get_two_files()`
+- `test_old_slices_go_and_everything_else_stays()`
+- `test_a_failed_slice_leaves_no_partial_file()`
+- `test_the_start_clears_what_a_crash_left_behind()`
 
 ### `tests/test_smart_list_eval.py`
 
@@ -8393,6 +9077,7 @@ Smart-rename: the library row follows the file, names match the preview.
 
 - `test_build_name_matches_the_preview()`
 - `test_row_follows_file_and_collisions_get_free_suffixes()`
+- `test_slash_in_the_artist_is_a_hyphen_on_disk()`
 - `test_refused_library_update_restores_the_file_name()`
 - `test_unusable_names_are_errors_and_touch_nothing()`
 - `test_path_limit_boundary_matches_the_preview()` — A new path of exactly MAX_PATH_CHARS renames, one more is refused.
@@ -8551,6 +9236,8 @@ Tests for `app/soundcloud_auth.py` — token store + silent refresh.
 - `test_corrupt_blob_falls_back_to_legacy()`
 - `test_blob_without_access_token_is_treated_as_absent()`
 - `test_blob_without_refresh_token_is_served_unrefreshed_after_expiry()`
+- `test_token_for_job_refuses_what_a_download_cannot_use()`
+- `test_token_for_job_renews_an_expired_token()`
 - `test_token_status_reports_expiry_without_material()`
 - `test_with_fresh_token_retries_once_after_server_401()`
 - `test_with_fresh_token_does_not_loop_on_second_401()`
@@ -8687,6 +9374,31 @@ Security regression tests for app/soundcloud_downloader.
 - `  TestTranscodingChoice.test_plain_hls_is_found_behind_encrypted_entries()`
 - `  TestTranscodingChoice.test_drm_only_track_is_refused_without_signing()`
 
+### `tests/test_soundcloud_downloader_sources.py`
+
+Where a SoundCloud download may come from, and what the user reads when it may not.
+
+- `web_id()`
+- `test_each_refusal_names_its_reason()`
+- `test_two_different_answers()`
+- `test_every_reason_has_its_own_text()`
+- `test_card_and_registry_carry_the_same_text()`
+- `ffmpeg()` — The ffmpeg command lines; the fake writes a plausible file.
+- `test_a_clean_playlist_goes_to_ffmpeg_unchanged()`
+- `test_a_playlist_that_leads_elsewhere_is_refused()`
+- `test_relative_uris_belong_to_the_playlists_own_host()`
+- `test_a_nested_playlist_is_followed_one_level()`
+- `test_a_bad_nested_playlist_stops_the_download()`
+- `test_too_many_nested_playlists_are_refused()`
+- `test_redirects_stay_on_allowed_hosts()`
+- `test_the_token_reaches_ffmpeg_only_if_all_hosts_are_soundclouds()`
+- `test_a_playlist_that_cannot_be_read_fails_cleanly()`
+- `test_ffmpeg_errors_are_logged_without_signed_urls()`
+- `test_the_big_cover_is_fetched()`
+- `test_a_missing_big_cover_falls_back_to_the_original()`
+- `test_a_bad_cover_is_no_cover()`
+- `test_the_avatar_stands_in_for_a_missing_cover()`
+
 ### `tests/test_soundcloud_downloader_tasks.py`
 
 What ``GET /api/soundcloud/tasks`` tells the UI about a download.
@@ -8822,6 +9534,40 @@ Tag writes keep an exact copy first, rewrite atomically and respect the size cap
 - `test_restore_refuses_a_damaged_copy()`
 - `test_restore_without_a_copy_is_a_no_op()`
 
+### `tests/test_thread_connection_path.py`
+
+A cached per-thread SQLite connection belongs to the file it was opened on.
+
+- `worker()` — One thread that lives for the whole test, like a pooled request worker.
+- `test_a_surviving_thread_follows_the_database_path()`
+- `test_an_unchanged_path_keeps_the_connection()`
+
+### `tests/test_timeline_render.py`
+
+MP3/FLAC exports of the Studio follow the timeline, and no export replaces a file.
+
+- `exports()`
+- `source()` — Six seconds at a quarter of full scale: noise left, a 441 Hz sine right.
+- `test_a_gap_is_silence_of_its_exact_length()`
+- `test_region_gain_and_volume_steps_set_the_level()`
+- `test_fades_are_linear_at_any_length()`
+- `test_fades_follow_the_edit_not_its_regions()`
+- `test_speed_changes_the_length_and_the_pitch()`
+- `test_overlapping_regions_are_summed_and_clipped()`
+- `test_a_region_past_the_end_of_the_source_is_silent_there()`
+- `test_regions_on_uneven_times_leave_no_seam()` — Beat positions are no whole frames; touching regions play as one piece.
+- `test_flac_and_mp3_carry_the_same_edit_as_wav()`
+- `test_plain_cuts_are_joined_as_before()`
+- `test_delete_and_insert_cuts_work_as_before()`
+- `test_bad_values_are_refused_with_a_reason()`
+- `test_values_that_are_no_finite_numbers_are_refused()`
+- `test_an_existing_file_is_never_replaced()`
+- `test_download_url_leads_to_the_real_file()`
+- `test_a_name_whose_track_is_still_in_the_library_is_not_reused()` — The user deleted the file, the row (length, cues) stayed.
+- `test_exports_that_end_together_get_their_own_names()`
+- `test_a_failed_render_leaves_nothing_behind()`
+- `test_a_failed_move_gives_the_name_back()`
+
 ### `tests/test_track_batch_tags.py`
 
 PATCH /api/tracks/batch writes the audio-file tags like the single-track edit.
@@ -8873,7 +9619,8 @@ Deleting a track (PC test 2026-11-22).
 - `recorder()`
 - `test_live_mode_refuses_with_409_and_deletes_nothing()`
 - `test_xml_mode_still_deletes()`
-- `test_post_track_delete_is_shadowed_by_the_edit_route()`
+- `test_post_track_delete_deletes_nothing()`
+- `test_tracks_move_is_gone()`
 - `test_running_rekordbox_still_wins_over_the_mode_check()`
 - `test_live_backend_delete_leaves_the_cache_alone()`
 
@@ -9073,6 +9820,47 @@ USB audio copies must not leave a truncated file that never self-heals.
 - `TestEndToEndHealing`
 - `  TestEndToEndHealing.test_a_truncated_track_is_repaired_on_the_next_sync()`
 
+### `tests/test_usb_cues.py`
+
+The library's hot cues, loops and memory cues in the stick's ANLZ files.
+
+- `test_slots_loops_and_names_land_in_the_right_lists()`
+- `test_header_and_entry_fields_follow_the_documented_layout()`
+- `test_only_an_active_loop_has_the_active_status()`
+- `test_cues_without_a_pad_of_their_own_become_memory_cues()`
+- `test_a_broken_cue_is_skipped_and_never_stops_the_export()`
+- `test_the_order_of_the_library_does_not_change_the_bytes()`
+- `test_empty_lists_are_the_ones_rekordbox_writes()`
+- `test_a_live_track_carries_its_cues_and_whether_they_loaded()`
+- `test_the_failed_state_is_the_one_of_the_live_database()`
+- `test_a_track_the_mirror_has_no_row_for_is_unknown_not_empty()`
+- `test_xml_marks_give_the_same_lists_as_live_cues()`
+- `test_the_export_replaces_the_cue_lists_and_nothing_else()`
+- `test_tags_the_stick_keeps_win_over_the_library()`
+- `test_automatic_cues_of_our_analysis_ship_when_the_library_has_none()`
+- `rig()` — Three tracks on a stick written the way it was before the cue export.
+- `test_an_old_stick_gets_the_cues_without_a_conflict()`
+- `test_one_changed_cue_rewrites_the_files_of_one_track()`
+- `test_a_failed_cue_load_clears_nothing_on_the_stick()`
+- `test_a_failed_cue_load_is_told_with_its_numbers()`
+- `test_a_metadata_sync_that_writes_nothing_tells_it_too()`
+- `test_a_track_new_on_the_stick_has_no_cues_there_to_keep()`
+- `test_empty_cue_lists_on_the_stick_are_no_cues_to_keep()` — The usual track has none: only those with a cue there count as kept.
+- `test_only_tracks_with_a_cue_on_the_stick_count_as_kept()`
+- `test_the_preview_and_the_sync_agree_when_the_anlz_files_are_gone()`
+- `test_a_ratings_sync_speaks_of_cues_only_when_it_rewrites_the_files()`
+- `test_sync_all_tells_it_for_each_stick()`
+- `test_a_renamed_track_keeps_its_stick_cues_when_the_load_fails()` — The rename moves the audio; the ANLZ on the stick still name the old path.
+- `test_a_recorded_path_counts_only_while_it_is_this_tracks()`
+- `test_the_first_path_with_a_file_gives_the_stick_lists()`
+- `test_the_stick_lists_are_found_by_path_when_the_ids_are_new()`
+- `test_the_stick_lists_are_found_under_the_other_spelling_of_a_path()` — Decomposed umlaut, backslashes, no leading slash: still the same file.
+- `test_a_later_library_cue_edit_wins_the_conflict()`
+- `test_a_later_stick_cue_edit_stays_on_the_stick()`
+- `test_a_later_deletion_in_the_library_wins_too()`
+- `test_a_library_without_cue_times_wins_only_with_cues_of_its_own()`
+- `test_a_track_missing_in_the_mirror_keeps_its_cues_on_the_stick()`
+
 ### `tests/test_usb_device_scan.py`
 
 GET /api/usb/devices without a stick took 4.2-4.9 s per call (PC test 2026-11-22).
@@ -9132,6 +9920,7 @@ A library Rekordbox exported is copied on the stick before the first sync replac
 Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary writer).
 
 - `test_path_key_ignores_case_normal_form_and_separators()`
+- `test_path_key_drops_dots_and_spaces_windows_does_not_store()`
 - `test_track_keeps_the_row_holding_its_file()`
 - `test_name_and_size_alone_do_not_identify_a_file()`
 - `test_rows_of_one_path_go_out_lowest_id_first_rows_with_plays_stay()`
@@ -9164,6 +9953,35 @@ Player history on a stick survives a re-sync (app/usb_history.py + OneLibrary wr
 - `tool()` — scripts/dev/stick_history.py: the stick DB through Rekordbox's own SQLCipher dll.
 - `test_real_history_rows_survive_resync()`
 - `test_lists_with_empty_columns_are_read()` — The history columns accept NULL, and rbox then refuses to list the table.
+
+### `tests/test_usb_identity_everywhere.py`
+
+Sync All, eject, play history, play counts and contents keep to the picked stick.
+
+- `engines()`
+- `test_sync_all_follows_a_moved_stick()` — A went from E to F, B is on E now and has no profile.
+- `test_sync_all_leaves_the_stick_on_an_old_letter_alone()` — A was there when the run started; B has its letter by the time A's turn comes.
+- `test_sync_all_touches_neither_of_two_sticks_with_one_id()`
+- `test_sync_all_goes_on_when_a_profile_is_deleted_meanwhile()`
+- `test_a_single_sync_tells_the_engine_its_stick()`
+- `ejected()` — PowerShell calls; none is run.
+- `test_eject_takes_the_stick_with_the_id()`
+- `test_eject_refuses_any_other_stick()`
+- `test_eject_without_an_id_works_as_before()`
+- `played()` — B, with one session on it, is mounted where A was when the view opened.
+- `test_plays_of_another_stick_are_refused()`
+- `test_plays_of_the_right_stick_are_counted()`
+- `test_plays_of_a_folder_stick_need_no_scan_hit()`
+- `test_an_xml_outside_the_stick_is_refused()`
+- `test_plays_use_the_profile_of_the_mounted_stick()` — Both sticks were on Q: at some time; the scan says which one is there now.
+- `test_contents_of_two_sticks_with_one_id_are_refused()`
+- `drive()`
+- `test_a_sync_stops_when_the_stick_changes()`
+- `test_a_sync_writes_no_track_after_the_swapped_one()` — A pull can break the open database: each track fails then, and none is reported.
+- `test_a_swap_during_the_last_steps_leaves_the_other_stick_alone()` — Without the old format its files are deleted; the database is opened once more.
+- `test_a_legacy_sync_stops_between_two_files()` — Only the XML writer runs, so it copies the audio itself.
+- `test_a_metadata_sync_stops_when_the_stick_changes()`
+- `test_a_sync_of_the_right_stick_and_of_a_folder()` — The stick that stays is checked and finished; a folder stick is never asked.
 
 ### `tests/test_usb_lookup_batching.py`
 
@@ -9267,6 +10085,7 @@ Metadata sync rewrites the stick databases and copies no audio (PC test 2026-11-
 - `test_metadata_only_rewrites_rows_and_copies_no_audio()`
 - `test_engine_metadata_sync_needs_an_export()`
 - `test_engine_metadata_sync_runs_both_writers_without_copying()`
+- `test_a_row_is_found_under_the_other_spelling_of_its_path()`
 
 ### `tests/test_usb_metadata_sync_modes.py`
 
@@ -9282,6 +10101,7 @@ USB metadata sync modes: smart, manual PC is Main / USB is Main, category choice
 - `test_manual_pc_main_category_choice_keeps_unticked_values_on_the_stick()`
 - `test_usb_main_pulls_ticked_rows_into_the_library_and_leaves_the_stick()`
 - `test_usb_main_pull_makes_the_next_stick_sync_rebuild_export_pdb()` — A CDJ edit lands in exportLibrary.db only; USB is Main writes no stick file.
+- `test_a_swapped_stick_after_a_library_write_says_what_landed()` — The stick goes after smart mode wrote the library: the last event says both.
 - `test_stick_write_failure_after_a_library_write_says_what_landed()` — Smart writes the library first, then the stick.
 - `test_row_a_full_stick_left_behind_is_written_by_the_next_metadata_sync()` — A normal sync cannot copy a played track's changed file: the row stays, and the
 - `test_metadata_sync_reports_a_row_it_could_not_write()`
@@ -9392,6 +10212,7 @@ Plays a player recorded on the stick -> play counts of the library.
 - `test_no_history_and_no_xml()`
 - `test_one_library_rows_are_read_from_a_copy()`
 - `test_file_that_is_no_database_is_a_warning()`
+- `test_a_play_counted_under_a_key_with_the_last_dot_stays_counted()` — Records from before `path_key` dropped the dots of a folder name.
 
 ### `tests/test_usb_profile_route.py`
 
@@ -9444,6 +10265,14 @@ Tests for the USB relocation pass (`app/usb_one_library.py`).
 - `  TestCaseSensitiveVolumeLookup.test_exact_segment_never_crosses_into_the_variant()`
 - `  TestCaseSensitiveVolumeLookup.test_lone_variant_is_found()`
 - `  TestCaseSensitiveVolumeLookup.test_two_variants_and_no_exact_is_refused()`
+- `TestFolderEndingInADot` — `N.W.A./` is stored and listed as `N.W.A` by Windows, but opens under both names.
+- `  TestFolderEndingInADot.dots_dropped()`
+- `  TestFolderEndingInADot.test_the_file_at_the_destination_is_not_overwritten()`
+- `  TestFolderEndingInADot.test_a_file_in_place_is_left_alone()`
+- `  TestFolderEndingInADot.test_a_file_another_track_plans_is_not_taken()` — Two PC copies of one recording: the second has its file, the first has none.
+- `  TestFolderEndingInADot.test_a_rename_still_moves_the_file()`
+- `  TestFolderEndingInADot.test_other_case_and_a_dot()`
+- `  TestFolderEndingInADot.test_an_unreadable_listing_never_costs_the_file()` — Whatever hides a file from the listing: a move does not replace one that opens.
 - `TestPlannedDest` — The relocation pass and the copy phase must agree on the destination.
 - `  TestPlannedDest.test_resolver_wins_over_the_fallback()`
 - `  TestPlannedDest.test_fallback_uses_the_pioneer_layout()`
@@ -9527,6 +10356,8 @@ Tracks with the same artist, title and file name are separate files on the stick
 - `test_tracks_nobody_shares_a_path_with_keep_it()`
 - `test_a_suffix_never_lands_on_a_third_track()` — A PC file that is itself called `song (2).mp3` keeps its name.
 - `test_the_suffix_survives_the_name_limit()`
+- `test_a_folder_name_cut_at_a_dot()` — Such a track syncs once, stays put, and an artist rename brings its file along.
+- `test_folders_that_differ_only_in_the_last_dot()` — One folder on the stick, so the two tracks need two file names.
 
 ### `tests/test_usb_settings_seed.py`
 
@@ -9563,6 +10394,47 @@ USB actions only touch the stick the user picked, never the one that got its old
 - `test_unknown_device_is_still_404()`
 - `test_only_sync_and_preview_create_a_profile()`
 - `test_drive_roots_and_folders_are_told_apart()`
+
+### `tests/test_usb_sync_result.py`
+
+What a USB sync, Sync All and Initialize report at the end is what happened.
+
+- `writers()` — The events of both writers; a test changes them.
+- `scan()` — The connected devices.
+- `test_history_note_and_counts_reach_the_answer()`
+- `test_warnings_reach_the_answer()`
+- `test_skipped_tracks_are_a_warning_not_a_failure()` — The OneLibrary writer ends on a "warning" then; the XML summary is the one shown.
+- `test_a_failed_writer_ends_incomplete_and_keeps_the_warnings()`
+- `test_exactly_one_final_event()`
+- `test_missing_folder_is_not_created()`
+- `test_missing_drive_is_not_connected()` — The stick goes away between the scan and the sync.
+- `test_initialize_without_the_drive()`
+- `test_initialize_without_the_folder()`
+- `test_initialize_names_any_other_reason()`
+- `test_a_finished_format_is_reported()` — The stick is wiped and the token used: a failing skeleton step is no failed format.
+- `test_metadata_sync_keeps_the_writer_warnings()` — It ends on its own event; one stick alone and Sync All must both name them.
+- `test_a_profile_without_a_label_counts_once()`
+- `test_all_sticks_fine()`
+- `test_one_of_two_sticks_fails()`
+- `test_a_crash_of_one_stick_is_a_failure()`
+- `test_an_unknown_sync_mode_is_not_synced()`
+- `test_no_stick_connected_is_no_failure()`
+- `test_a_stick_refused_before_its_sync_counts()` — An error event of the resolve step, before or after the "device" event.
+
+### `tests/test_usb_xml_values.py`
+
+PIONEER/rekordbox.xml on the stick: stars, genre and colour as Rekordbox reads them.
+
+- `engine()`
+- `live()`
+- `test_live_rating_counts_51_per_star()`
+- `test_live_values_kept_on_the_stick_are_written_on_the_same_scale()` — The overlay holds the stick's stars and colour id, not XML values.
+- `test_live_genre_is_the_name_from_one_bulk_query()`
+- `test_live_colour_only_where_one_is_set()`
+- `test_live_bpm_and_key_stay_and_the_contents_view_reads_them()`
+- `test_colour_table_is_the_one_of_the_xml_library()`
+- `test_xml_library_rating_becomes_stars()`
+- `test_xml_library_writer_rating_and_colour()`
 
 ### `tests/test_validate_real_world.py`
 
@@ -9797,6 +10669,32 @@ Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``).
 - `test_imports_without_a_library_file_start_one()`
 - `test_labels_and_albums_follow_the_open_library()`
 
+### `tests/test_xml_library_open.py`
+
+Opening an XML library: a mode switch that loads nothing, and songs that wait for a library.
+
+- `home()` — The backend's folder with a ``rekordbox.xml`` of two tracks in it.
+- `db()` — XML mode, nothing loaded yet.
+- `test_switch_without_load_reads_no_file()`
+- `test_switch_loads_by_default()`
+- `test_switch_says_when_the_file_was_not_loaded()`
+- `test_status_says_that_a_reload_still_fills_the_library()` — ``loaded`` is still True then: the top bar took the partial count for the final one.
+- `test_status_does_not_say_loading_after_a_load_that_raised()`
+- `test_status_between_switch_and_load_is_not_the_other_library()`
+- `test_switch_without_load_keeps_the_open_library_and_its_edit()` — The library in memory stays bound to its own file; the edit lands there.
+- `test_nothing_is_written_after_a_switch_without_load()`
+- `no_analysis()`
+- `test_import_is_refused_before_the_analysis()`
+- `test_refusal_ends_with_the_open_library()`
+- `test_import_routes_say_it_at_once()`
+- `watched()`
+- `app()`
+- `test_song_found_without_a_library_is_imported_once_it_is_open()`
+- `test_known_gone_and_unwatched_files_are_not_imported()`
+- `test_other_failures_are_not_tried_again()`
+- `test_library_that_opens_during_the_refusal_is_not_missed()` — Refused, then a library opens just before the file is put on the waiting list.
+- `test_waiting_list_is_bounded_and_ends_with_stop()`
+
 ### `tests/test_xml_library_roundtrip.py`
 
 Saving an XML library loses nothing (``RekordboxXMLDB.load_xml`` / ``_write_xml``).
@@ -9911,6 +10809,7 @@ Split the pytest files into parts for the CI matrix, and prove nothing got lost.
 
 - `test_files()` — Every file pytest collects from ``tests/`` (``python_files`` in pyproject.toml).
 - `split()` — ``files`` in ``parts`` lists of about equal work, each file in exactly one.
+- `expected()` — Seconds of pytest that ``SECONDS`` predicts for ``files``.
 - `difference()` — One line per test that the parts run less or more often than the full suite.
 - `collect()` — Node ids pytest collects for ``targets``.
 - `check()` — 0 when the parts together collect exactly what ``pytest tests/`` collects.

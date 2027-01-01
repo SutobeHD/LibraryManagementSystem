@@ -23,6 +23,7 @@ import { useMemo } from 'react';
 import toast from 'react-hot-toast';
 
 import * as DawEngine from '../../audio/DawEngine';
+import { canDuplicate, canPaste } from './clipboardGuards';
 
 export default function useDawKeyhandlers({
     state,
@@ -113,8 +114,11 @@ export default function useDawKeyhandlers({
             // across the paste point ("audio von davor"). We mark the
             // intent to resume; a useEffect on state.regions runs after
             // the reducer commits and re-schedules with the fresh array.
+            // Nothing to paste / duplicate → no new array, no resume: leave
+            // the running playback alone.
             paste: (e) => {
                 e.preventDefault();
+                if (!canPaste(state.clipboard)) return;
                 if (state.isPlaying) {
                     const at = playheadStore.getLiveTime();
                     pendingResumeAt.current = at;
@@ -128,6 +132,7 @@ export default function useDawKeyhandlers({
 
             duplicate: (e) => {
                 e.preventDefault();
+                if (!canDuplicate(state.regions, state.selectedRegionIds)) return;
                 if (state.isPlaying) {
                     pendingResumeAt.current = playheadStore.getLiveTime();
                     DawEngine.stopPlayback();
@@ -163,6 +168,9 @@ export default function useDawKeyhandlers({
         state.totalDuration,
         state.bpm,
         state.hotCues,
+        state.clipboard,
+        state.regions,
+        state.selectedRegionIds,
         dispatch,
         playheadStore,
         pendingResumeAt,

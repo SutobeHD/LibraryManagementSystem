@@ -20,6 +20,7 @@ import json
 import os
 import sys
 import threading
+from datetime import datetime, timezone
 
 import pytest
 
@@ -42,6 +43,7 @@ DJMD_CUE_ATTRS = (
     "color",
     "color_table_index",
     "active_loop",
+    "updated_at",
 )
 
 
@@ -57,6 +59,7 @@ class FakeCue:
         color=-1,
         color_table_index=None,
         active_loop=None,
+        updated_at=None,
     ):
         self.content_id = cid
         self.id = ident
@@ -67,13 +70,15 @@ class FakeCue:
         self.color = color
         self.color_table_index = color_table_index
         self.active_loop = active_loop
+        self.updated_at = updated_at
 
 
 class FakeContentCueRow:
-    def __init__(self, content_id, entries, raw=None):
+    def __init__(self, content_id, entries, raw=None, updated_at=None):
         self.id = f"row-{content_id}"
         self.content_id = content_id
         self.cues = raw if raw is not None else json.dumps(entries)
+        self.updated_at = updated_at
 
 
 class FakeDb:
@@ -274,3 +279,36 @@ def test_both_sources_failing_is_logged_not_raised(caplog):
         inst._load_cues()  # must not raise
 
     assert any("both sources" in r.message for r in caplog.records)
+
+
+DAY = [datetime(2026, 1, d, tzinfo=timezone.utc) for d in range(1, 5)]
+
+
+def test_the_mirror_says_which_tracks_it_has_a_row_for():
+    """No row is not "no cues"; an empty list is (Rekordbox writes one after a deletion)."""
+    rows = [
+        FakeContentCueRow("100", []),
+        FakeContentCueRow("200", None, raw="{not json"),
+        FakeContentCueRow("300", None, raw=""),
+    ]
+    inst = _db(FakeDb(cues_raises=True, content_cues=rows), ("100", "200", "300", "400"))
+    inst._load_cues()
+    assert (inst.cue_mirror_ids, inst.cue_failed_ids) == ({"100"}, {"200"})
+
+
+def test_the_newest_cue_edit_of_a_track_is_kept():
+    iso = [d.isoformat() for d in DAY]
+    entries = [_entry() | {"updated_at": iso[2]}, _entry(ident="2") | {"updated_at": "broken"}]
+    mirror = [
+        FakeContentCueRow("100", entries, updated_at=DAY[1]),
+        FakeContentCueRow("200", [], updated_at=DAY[3]),  # its last cue was deleted
+    ]
+    inst = _db(FakeDb(cues_raises=True, content_cues=mirror), ("100", "200", "300"))
+    inst._load_cues()
+    assert inst.cue_times == {"100": DAY[2].timestamp(), "200": DAY[3].timestamp()}
+
+    cues = [FakeCue("100", updated_at=DAY[0].replace(tzinfo=None)), FakeCue("300")]
+    inst = _db(FakeDb(cues=cues, content_cues=mirror[1:]), ("100", "200", "300"))
+    inst._load_cues()
+    assert inst.cue_source == inst.CUE_SOURCE_DJMD
+    assert inst.cue_times == {"100": DAY[0].timestamp(), "200": DAY[3].timestamp()}

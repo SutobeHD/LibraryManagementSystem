@@ -1,5 +1,6 @@
 import React, {
     forwardRef,
+    useCallback,
     useEffect,
     useImperativeHandle,
     useMemo,
@@ -11,6 +12,7 @@ import useWaveSurfer from '../waveform/useWaveSurfer';
 import WaveformCanvas from '../waveform/WaveformCanvas';
 import { log } from '../../utils/log';
 import { drawMarkers, namesThatFit } from './cueMarkers';
+import { engineOut, leavesLoop, nearestBeat } from './loopModel';
 
 const OVERVIEW_PX = 48;
 // Detail container border; the scrollbar is measured once it is there.
@@ -19,6 +21,8 @@ const SCROLLBAR_PX = 17;
 const MIN_WAVE_PX = 80;
 const RESIZE_SETTLE_MS = 80;
 const JUMP_S = 0.25;
+const LOOP_ON = 'rgba(232, 164, 42, 0.22)';
+const LOOP_OFF = 'rgba(232, 164, 42, 0.08)';
 const NOOP = () => {};
 
 const latestRef = (ref, value) => {
@@ -29,6 +33,10 @@ const latestRef = (ref, value) => {
  * Overview and main wave of one track, on the engine of the Ranking wave
  * (useWaveSurfer + WaveformCanvas) without its editing. Mount it with a `key` per
  * track: a switch destroys the player, its buffer and its AudioContext.
+ *
+ * `loop` (loopModel.js) repeats while it is on; every jump out of it, also one made here,
+ * switches it off and calls `onLoopOff`. `onJump(marker)` is a click on a cue's handle,
+ * `onMove(marker, time)` the release of a drag.
  */
 const TrackWaveform = forwardRef(function TrackWaveform(
     {
@@ -36,6 +44,7 @@ const TrackWaveform = forwardRef(function TrackWaveform(
         grid,
         bpm,
         markers,
+        loop,
         zoom,
         volume,
         follow,
@@ -46,6 +55,9 @@ const TrackWaveform = forwardRef(function TrackWaveform(
         onPlaying,
         onReady,
         onFollowOff,
+        onLoopOff,
+        onJump,
+        onMove,
         onRetry,
     },
     ref
@@ -73,6 +85,14 @@ const TrackWaveform = forwardRef(function TrackWaveform(
     const boxRef = useRef(null);
     const viewportRef = useRef(null);
     const drawnRef = useRef(null);
+    const loopRef = useRef(loop);
+    const draggingRef = useRef(false);
+    // Before every jump: the engine would else pull it back into the loop.
+    const leaveLoop = useCallback((time) => {
+        if (!isLoopingRef.current || !leavesLoop(loopRef.current, time)) return;
+        isLoopingRef.current = false;
+        callbacksRef.current.onLoopOff?.();
+    }, []);
 
     // The hook applies a zoom prop at once, and wavesurfer throws while nothing is
     // loaded: it only gets the first value, later ones are applied below.
@@ -100,8 +120,15 @@ const TrackWaveform = forwardRef(function TrackWaveform(
             if (now) wavesurfer.current?.setVolume(volume);
             onPlaying(now);
         });
-        latestRef(callbacksRef, { onReady, onFollowOff });
+        latestRef(callbacksRef, { onReady, onFollowOff, onLoopOff, onJump, onMove });
     });
+
+    useEffect(() => {
+        latestRef(loopRef, loop);
+        latestRef(loopInRef, loop.in);
+        latestRef(loopOutRef, loop.out === null ? null : engineOut(loop, duration));
+        latestRef(isLoopingRef, loop.on);
+    }, [loop, duration]);
 
     // Declared before useWaveSurfer: its cleanup drops the instances, so they are
     // picked up here first and emptied after it. wavesurfer closes neither the
@@ -187,12 +214,17 @@ const TrackWaveform = forwardRef(function TrackWaveform(
                 autoplayRef.current = false;
                 loaded()?.pause();
             },
-            seek: (time) => loaded()?.setTime(time),
+            seek: (time) => {
+                const ws = loaded();
+                if (!ws) return;
+                leaveLoop(time);
+                ws.setTime(time);
+            },
             getTime: () => loaded()?.getCurrentTime() ?? 0,
             getBeats: () => beatsRef.current,
             getDuration: () => loaded()?.getDuration() ?? 0,
         };
-    }, []);
+    }, [leaveLoop]);
 
     // The wave is decoded: follow the playhead, show the visible part in the overview.
     useEffect(() => {
@@ -215,7 +247,7 @@ const TrackWaveform = forwardRef(function TrackWaveform(
         const stops = [
             ws.on('audioprocess', (time) => {
                 last = time;
-                if (followRef.current) centre(time);
+                if (followRef.current && !draggingRef.current) centre(time);
             }),
             // Every jump, also one on the paused overview, which the hook leaves out.
             ws.on('seeking', (time) => {
@@ -230,6 +262,9 @@ const TrackWaveform = forwardRef(function TrackWaveform(
                 if (x < 0 || x > scrollEl.clientWidth) centre(time);
             }),
             ws.on('zoom', showViewport),
+            // Clicks on both waves, after the hook has moved the playhead.
+            ws.on('interaction', () => leaveLoop(ws.getCurrentTime())),
+            overview.on('click', () => leaveLoop(ws.getCurrentTime())),
         ];
 
         // Fits the wave into the space the page leaves; the hook fixes it at 280 px.
@@ -269,7 +304,7 @@ const TrackWaveform = forwardRef(function TrackWaveform(
             scrollEl.removeEventListener('scroll', showViewport);
             stops.forEach((stop) => stop());
         };
-    }, [ready, playhead]);
+    }, [ready, playhead, leaveLoop]);
 
     useEffect(() => {
         if (ready) wavesurfer.current?.setVolume(volume);
@@ -286,13 +321,42 @@ const TrackWaveform = forwardRef(function TrackWaveform(
         const ws = wavesurfer.current;
         const regions = ws?.plugins.find((p) => p.getRegions);
         if (!ready || !regions) return undefined;
-        const drawn = drawMarkers(regions, markers, (m) => ws.setTime(m.start));
+        const drawn = drawMarkers(regions, markers, {
+            timeAt: (clientX) => {
+                const box = ws.getWrapper().getBoundingClientRect();
+                return ((clientX - box.left) / box.width) * ws.getDuration();
+            },
+            snap: (time, free) => {
+                const at =
+                    isQuantizedRef.current && !free ? nearestBeat(beatsRef.current, time) : time;
+                return Math.min(Math.max(0, at), ws.getDuration());
+            },
+            onStart: () => latestRef(draggingRef, true),
+            onEnd: () => latestRef(draggingRef, false),
+            onJump: (m) => callbacksRef.current.onJump?.(m),
+            onMove: (m, time) => callbacksRef.current.onMove?.(m, time),
+        });
         drawnRef.current = drawn;
         return () => {
             drawnRef.current = null;
             drawn.clear();
         };
     }, [ready, markers]);
+
+    const { in: loopIn, out: loopOut, on: loopOn } = loop;
+    useEffect(() => {
+        const regions = wavesurfer.current?.plugins.find((p) => p.getRegions);
+        if (!ready || !regions || loopIn === null) return undefined;
+        const region = regions.addRegion({
+            start: loopIn,
+            end: loopOut ?? loopIn,
+            color: loopOn || loopOut === null ? LOOP_ON : LOOP_OFF,
+            drag: false,
+            resize: false,
+        });
+        if (region.element) region.element.style.pointerEvents = 'none';
+        return () => region.remove();
+    }, [ready, loopIn, loopOut, loopOn]);
 
     useEffect(() => {
         drawnRef.current?.showNames(namesThatFit(markers, zoom));

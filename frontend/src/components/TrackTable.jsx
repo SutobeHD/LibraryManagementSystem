@@ -11,6 +11,7 @@ import { assignArtistModal } from './artistHub/AssignArtistModal';
 import { log } from '../utils/log';
 import { ANALYZE_FULL_TIMEOUT_MS, TRACK_TABLE_TEXT_COL_MIN_PX } from '../config/constants';
 import { askAnalysisDepth } from './analysisDepth';
+import { analysisOutcome } from '../utils/analysisOutcome';
 import { openExternal } from '../utils/openExternal';
 import { useVirtualRows } from '../hooks/useVirtualRows';
 import { dateAdded, formatOf, mytagList, rowKeysOf, sortTracks } from '../utils/trackSort';
@@ -840,14 +841,10 @@ const analyzeTrack = async (t, onPatched) => {
             { depth },
             { timeout: ANALYZE_FULL_TIMEOUT_MS }
         );
-        const data = res.data?.data || {};
-        const updates = {};
-        if (data.bpm) updates.BPM = data.bpm;
-        if (data.key) updates.Key = data.key;
+        const { skipped, updates, text } = analysisOutcome(res.data?.data);
         if (Object.keys(updates).length) onPatched?.(t, updates);
-        toast.success(`Analyse fertig: ${data.bpm ?? '?'} BPM, ${data.key ?? '?'}`, {
-            id: toastId,
-        });
+        if (skipped) toast(text, { id: toastId });
+        else toast.success(text, { id: toastId });
     } catch (e) {
         toast.error('Analyse fehlgeschlagen: ' + (e.response?.data?.detail || e.message), {
             id: toastId,

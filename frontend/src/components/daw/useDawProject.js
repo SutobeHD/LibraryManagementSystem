@@ -39,7 +39,13 @@ import useUnsavedGuard from './useUnsavedGuard';
 
 // state.project.filepath: the project's own file in the project folder ('<name>.rbep'),
 // '' until its first save. Save writes over that file only; see projectSave.js.
-export default function useDawProject({ state, dispatch, setActiveTrack, active = true }) {
+export default function useDawProject({
+    state,
+    dispatch,
+    setActiveTrack,
+    active = true,
+    droppedPicks = 0,
+}) {
     const fileInputRef = useRef(null);
 
     // handleSave reads the latest state through this ref: depending on
@@ -116,10 +122,11 @@ export default function useDawProject({ state, dispatch, setActiveTrack, active 
     }, [save]);
 
     // A load was refused: its track must not stay the active one, or picking it again does
-    // nothing.
+    // nothing. With nothing open there is none: the blank trackMeta would hide the empty state.
     const keepOpenTrack = useCallback(() => {
-        skipNextAutoLoad.current = stateRef.current.trackMeta;
-        setActiveTrack(stateRef.current.trackMeta);
+        const open = stateRef.current.sourceBuffer ? stateRef.current.trackMeta : null;
+        skipNextAutoLoad.current = open;
+        setActiveTrack(open);
     }, [setActiveTrack]);
 
     const { asking, startPick, mayReplace, mayLoadTrack } = useUnsavedGuard({
@@ -128,6 +135,7 @@ export default function useDawProject({ state, dispatch, setActiveTrack, active 
         loads,
         settled,
         save: handleSave,
+        droppedPicks,
         onKeep: keepOpenTrack,
     });
 
@@ -221,7 +229,7 @@ export default function useDawProject({ state, dispatch, setActiveTrack, active 
                 // Resume context and play (optional)
                 await DawEngine.resumeContext();
 
-                if (!(await mayReplace(load, () => toast.dismiss(toastId)))) {
+                if (!(await mayReplace(load, { onWait: () => toast.dismiss(toastId) }))) {
                     toast.dismiss(toastId);
                     return;
                 }

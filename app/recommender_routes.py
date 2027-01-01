@@ -58,12 +58,10 @@ def _load_recommender() -> recommender.Recommender:
     ``db.tracks`` already leaves out streaming tracks when the user hides them.
     """
     tracks: dict[str, dict[str, Any]] = db.tracks
-    source = db.active_db
-    tag_names = {t["id"]: t["name"] for t in source.list_mytags()}
-    tag_ids: dict[str, list[str]] = {}
-    if tag_names and db.mode == "xml":  # XML rows carry no TagIDs
-        tag_ids = {tid: [m["id"] for m in source.get_track_mytags(tid)] for tid in list(tracks)}
-    return recommender.Recommender(recommender.build_features(tracks, tag_ids), tag_names)
+    source = db.active_db  # an XML library has no MyTags
+    mytags = source.list_mytags() if hasattr(source, "list_mytags") else []
+    tag_names = {t["id"]: t["name"] for t in mytags}
+    return recommender.Recommender(recommender.build_features(tracks), tag_names)
 
 
 def _empty_note(bpm_tol: float, key_strict: bool) -> str:

@@ -277,6 +277,10 @@ def is_already_downloaded(sc_track_id: str) -> bool:
     return False
 
 
+#: Work of a running process: a download, or the analysis/import after it.
+IN_FLIGHT = ("downloading", "downloaded", "analyzing")
+
+
 def find_by_hash(sha256: str) -> dict | None:
     """
     Content-based dedup. Returns the existing record dict if a file with the
@@ -446,6 +450,24 @@ def delete_entry(sc_track_id: str) -> bool:
     except sqlite3.Error as exc:
         logger.error("[Registry] delete_entry failed (sc_id=%s): %s", sc_track_id, exc)
         return False
+
+
+def delete_finished(sc_track_id: str) -> bool:
+    """``delete_entry`` for a forced re-download: a row in flight stays.
+
+    Without its row, the dedup gate let a second download run beside the first.
+    True when a row was removed.
+    """
+    try:
+        with _conn() as db:
+            removed = db.execute(
+                "DELETE FROM download_history WHERE sc_track_id=? AND status NOT IN (?, ?, ?)",
+                (str(sc_track_id), *IN_FLIGHT),
+            ).rowcount
+    except sqlite3.Error as exc:
+        logger.error("[Registry] delete_finished failed (sc_id=%s): %s", sc_track_id, exc)
+        return False
+    return removed > 0
 
 
 # ── Query operations ───────────────────────────────────────────────────────────

@@ -5,8 +5,10 @@ import re
 import threading
 import time
 from collections import defaultdict
-from datetime import date, datetime
+from collections.abc import Mapping
+from datetime import date, datetime, timezone
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, ClassVar
 
 # rbox (pyrekordbox) is not pip-installable on the Linux CI runner. Soft-import
@@ -42,7 +44,14 @@ class LiveRekordboxDB:
     # Class-level defaults: tests build this with __new__, skipping __init__.
     cue_source: str | None = None  # CUE_SOURCE_*, None = never loaded
     cue_failed_ids: frozenset[str] = frozenset()  # mirror rows that do not parse
+    cue_mirror_ids: frozenset[str] = frozenset()  # tracks whose mirror row was read
+    # Track id -> newest cue edit (epoch s), a deletion included; none known: no entry.
+    # Read-only default, `_load_cues` sets a fresh dict.
+    cue_times: Mapping[str, float] = MappingProxyType({})
     grid_failed_ids: frozenset[str] = frozenset()
+    # MyTag groups (SubGenre, ...) are rows of the same table as the tags inside them.
+    mytag_group_ids: frozenset[str] = frozenset()
+    mytag_groups: Mapping[str, str] = MappingProxyType({})  # tag id -> name of its group
     CUE_SOURCE_DJMD = "djmdCue"
     CUE_SOURCE_MIRROR = "mirror"
     CUE_SOURCE_FAILED = "failed"
@@ -235,14 +244,24 @@ class LiveRekordboxDB:
         self.tag_id_to_name = {}
         self.track_to_tags = defaultdict(list)
         self.track_to_tag_ids = defaultdict(list)
+        self.mytag_group_ids = frozenset()
+        self.mytag_groups = {}
         try:
             raw_tags = self.db.get_my_tags()
+            # attribute 1 = MyTagType.Folder: a group, never on a track itself.
+            group_names = {
+                str(t.id): t.name for t in raw_tags if int(getattr(t, "attribute", 0) or 0) == 1
+            }
+            self.mytag_group_ids = frozenset(group_names)
             for t in raw_tags:
                 tid = str(t.id) if hasattr(t, "id") else None
                 name = getattr(t, "name", "Unknown")
                 if not tid:
                     continue
                 self.tag_id_to_name[tid] = name
+                parent = str(getattr(t, "parent_id", ""))
+                if parent in group_names:
+                    self.mytag_groups[tid] = group_names[parent]
 
                 # Fetch contents for this specific tag
                 try:
@@ -428,11 +447,14 @@ class LiveRekordboxDB:
         logger.info("Loading Cues (Hot Cues & Memory Points)...")
         self.cue_source = self.CUE_SOURCE_FAILED
         self.cue_failed_ids = frozenset()
+        self.cue_mirror_ids = frozenset()
+        self.cue_times = {}
 
         try:
             count = self._load_cues_from_djmd()
             source = "djmdCue"
             self.cue_source = self.CUE_SOURCE_DJMD
+            self._load_mirror_times()
         except Exception as exc:
             logger.warning(
                 "djmdCue unreadable (%s: %s) — falling back to the djmdContentCue "
@@ -449,6 +471,30 @@ class LiveRekordboxDB:
                 return
 
         logger.info("Loaded %d cues across library (source: %s).", count, source)
+
+    def _note_cue_time(self, content_id: Any, value: Any) -> None:
+        """Keep the newest `updated_at` (rbox: datetime, mirror JSON: ISO text) of a track's cues."""
+        if isinstance(value, str):
+            try:
+                value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                return
+        if not isinstance(value, datetime):
+            return
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        tid = str(content_id)
+        self.cue_times[tid] = max(self.cue_times.get(tid, 0.0), value.timestamp())
+
+    def _load_mirror_times(self) -> None:
+        """Edit times of the mirror rows: a deleted cue leaves no djmdCue row to date it."""
+        try:
+            for row in self.db.get_content_cues():
+                self._note_cue_time(
+                    getattr(row, "content_id", ""), getattr(row, "updated_at", None)
+                )
+        except Exception as exc:  # rbox raises its own types; the cues themselves are loaded
+            logger.warning("Cue mirror times unreadable: %s: %s", type(exc).__name__, exc)
 
     def _load_cues_from_djmd(self) -> int:
         """Authoritative path: one batch read of djmdCue.
@@ -477,13 +523,16 @@ class LiveRekordboxDB:
                 active_loop=getattr(cue, "active_loop", None),
             )
             count += self._attach_cue(cid, entry)
+            self._note_cue_time(cid, getattr(cue, "updated_at", None))
         return count
 
     def _load_cues_from_content_cue(self) -> int:
         """Fallback: Rekordbox's per-track JSON mirror of djmdCue."""
         count = 0
         failed: set[str] = set()
+        seen: set[str] = set()
         for row in self.db.get_content_cues():
+            self._note_cue_time(getattr(row, "content_id", ""), getattr(row, "updated_at", None))
             blob = getattr(row, "cues", None)
             if not blob:
                 continue
@@ -496,6 +545,7 @@ class LiveRekordboxDB:
             if not isinstance(entries, list):
                 failed.add(str(getattr(row, "content_id", "")))
                 continue
+            seen.add(str(getattr(row, "content_id", "")))
             for e in entries:
                 if not isinstance(e, dict):
                     failed.add(str(getattr(row, "content_id", "")))
@@ -510,10 +560,11 @@ class LiveRekordboxDB:
                     color_table_index=e.get("ColorTableIndex"),
                     active_loop=e.get("ActiveLoop"),
                 )
-                count += self._attach_cue(
-                    e.get("ContentID") or getattr(row, "content_id", ""), entry
-                )
+                cid = e.get("ContentID") or getattr(row, "content_id", "")
+                count += self._attach_cue(cid, entry)
+                self._note_cue_time(cid, e.get("updated_at"))
         self.cue_failed_ids = frozenset(failed)
+        self.cue_mirror_ids = frozenset(seen)
         return count
 
     def _load_beatgrids_from_anlz(self):
@@ -1466,8 +1517,16 @@ class LiveRekordboxDB:
     # Reads use the snapshot loaded by `_load_mytags()` (no extra DB hit).
 
     def list_mytags(self) -> list[dict[str, Any]]:
-        """Return all defined MyTag entries as [{id, name}, …]."""
-        return [{"id": tid, "name": name} for tid, name in self.tag_id_to_name.items()]
+        """Return the MyTags as [{id, name, group}, …], without the groups themselves.
+
+        ``group`` is the name of the group a tag sits in, None without one: two groups
+        can hold a tag of the same name.
+        """
+        return [
+            {"id": tid, "name": name, "group": self.mytag_groups.get(tid)}
+            for tid, name in self.tag_id_to_name.items()
+            if tid not in self.mytag_group_ids
+        ]
 
     def get_track_mytags(self, tid: str) -> list[dict[str, Any]]:
         """Return MyTag IDs assigned to the given track."""
@@ -1559,6 +1618,7 @@ class LiveRekordboxDB:
         Raises when any change was not written; the cache then holds exactly what
         was. (It used to answer success with an ``errors`` list and drop the tags it
         had failed to remove from the cache, so the view no longer matched master.db.)
+        ``ValueError``, with nothing written, when a new id is a MyTag group.
         """
         from .database import db_lock
 
@@ -1570,6 +1630,10 @@ class LiveRekordboxDB:
         with db_lock():
             before = list(self.track_to_tag_ids.get(tid, []))
             current = set(before)
+            groups = sorted((wanted - current) & self.mytag_group_ids)
+            if groups:
+                names = ", ".join(self.tag_id_to_name.get(g, g) for g in groups)
+                raise ValueError(f"{names} is a MyTag group. Only the tags in it can be assigned.")
             for tag_id in sorted(wanted - current):
                 err = self._tag_song_call(self._MYTAG_ADD, tag_id, tid)
                 if err is None:

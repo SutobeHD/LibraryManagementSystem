@@ -38,7 +38,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.analysis_cache import get_waveform_cache
 from app.auth import require_session
@@ -94,6 +94,7 @@ KEYRING_SERVICE = "library_management_system"
 KEYRING_SC_TOKEN = "sc_token"
 
 from . import (
+    analysis_pool,
     audio_tags,
     download_registry,
     duplicate_live_merge,
@@ -101,6 +102,7 @@ from . import (
     import_convert,
     playable_audio,
     terminate_worker_processes,
+    timeline_render,
 )
 from . import soundcloud_api as sc_api
 from . import soundcloud_auth as sc_auth
@@ -145,6 +147,7 @@ from .rbep_parser import list_projects as rbep_list_projects
 from .rbep_parser import parse_project as rbep_parse_project
 from .rbep_parser import save_project as rbep_save_project
 from .rekordbox_bridge import BeatgridsLoadingError, PlaylistNotFoundError, RekordboxBridge
+from .sc_library_link import LibraryIndex
 from .services import (
     AudioEngine,
     BeatAnalyzer,
@@ -154,11 +157,14 @@ from .services import (
     SettingsManager,
 )
 from .soundcloud_api import (
+    SC_LIKES_PLAYLIST,
     AuthExpiredError,
     NotFoundError,
+    PlaylistFetchError,
     RateLimitError,
     SoundCloudPlaylistAPI,
     SoundCloudSyncEngine,
+    playlist_fetch_error,
 )
 from .soundcloud_downloader import sc_downloader
 from .track_fields import (
@@ -179,6 +185,7 @@ from .usb_manager import (
 from .usb_play_history import (
     PlayHistoryError,
     add_new_plays,
+    is_root_of,
     library_tracks,
     new_plays,
     read_stick_plays,
@@ -436,10 +443,11 @@ class FileWriteReq(BaseModel):
 class ExportRequest(BaseModel):
     source_path: str
     filename: str
-    cuts: list[dict]
+    cuts: list[timeline_render.RenderCut]
     output_name: str
     fade_in: bool = False
     fade_out: bool = False
+    volume: list[timeline_render.VolumeStep] = Field(default_factory=list)
 
 
 class BatchReq(BaseModel):
@@ -455,11 +463,6 @@ class TrackUpdateReq(BaseModel):
     ColorID: int | None = None
     Comment: str | None = None
     Genre: str | None = None
-
-
-class MoveReq(BaseModel):
-    track_ids: list[str]
-    target_folder: str
 
 
 class RenameReq(BaseModel):
@@ -643,10 +646,6 @@ class CleanTitlesReq(BaseModel):
     dry_run: bool = False
 
 
-class DeleteTrackReq(BaseModel):
-    track_id: str
-
-
 class CreatePlReq(BaseModel):
     name: str
     parent_id: str = "ROOT"
@@ -760,6 +759,7 @@ class ProjectReq(BaseModel):
 
 class DBModeReq(BaseModel):
     mode: str  # "xml" or "live"
+    load: bool = True  # False: switch only, the caller opens or creates a library next
 
 
 class ArtistFavouriteReq(BaseModel):
@@ -1214,6 +1214,7 @@ async def import_xml(file: UploadFile = File(...)):
         # SECURITY: Fixed target path — no user-controlled filename
         target_path = Path("rekordbox.xml")
         backup = await asyncio.to_thread(_replace_and_load_xml, file.file, target_path)
+        _import_waiting_files()
 
         return {
             "status": "success",
@@ -1432,8 +1433,11 @@ def get_low_quality_tracks() -> Response:
     A file converted from an MP3 counts with the MP3's bitrate, one from another lossy
     codec only if that original is tier C or D (AAC below 186 kbps): its row carries the
     real rate of the new file, 1411 for an AIFF made from an MP3 128.
+
+    An AAC file follows the same rule with its rate by size and length (``scanner.aac_file_kbps``),
+    and its returned row shows that rate. ALAC in an .m4a (by size) is no low quality.
     """
-    from app.quality_audit import origins, store
+    from app.quality_audit import origins, scanner, store, tiers
 
     threshold = 320
     try:
@@ -1451,10 +1455,15 @@ def get_low_quality_tracks() -> Response:
     for t in source:
         try:
             br = t.get("Bitrate", t.get("BitRate", 0))
+            real = scanner.aac_file_kbps(t)
+            if real:
+                weak = real < tiers.ALAC_MIN_KBPS and tiers.lossy_tier("aac", real) in ("C", "D")
+                br = real if weak else max(real, threshold)
             if limits:
                 br = min(int(br), limits.get(store.path_key(t.get("path") or ""), int(br)))
             if int(br) < threshold and int(br) > 0:
-                tracks.append(t)
+                # A copy: smart lists, the XML export and the format swap read the cached value.
+                tracks.append({**t, "Bitrate": real} if real else t)
         except (ValueError, TypeError) as e:
             logger.debug(f"Skipping track with invalid bitrate: {t.get('Name', '?')}: {e}")
 
@@ -3049,7 +3058,6 @@ def _artist_download_job_record(total: int, collection_id: str) -> dict[str, Any
 async def _run_artist_download(
     job_id: str,
     tracks: list[dict[str, Any]],
-    auth_token: str,
     artist_name: str,
 ) -> None:
     """Download the selected tracks one at a time through the existing SC downloader.
@@ -3112,7 +3120,7 @@ async def _run_artist_download(
                     artist=str(track.get("uploader_name") or artist_name),
                     duration_ms=int(track.get("duration_ms") or 0),
                     downloadable=bool(track.get("downloadable")),
-                    auth_token=auth_token,
+                    get_token=sc_auth.token_for_job,
                     on_complete=_on_complete,
                 )
                 signalled = await loop.run_in_executor(
@@ -3230,7 +3238,7 @@ async def artist_download_missing(
         ARTIST_DOWNLOAD_MAX_TRACKS,
         r.auto_queue,
     )
-    background_tasks.add_task(_run_artist_download, job_id, selected, token, artist_name)
+    background_tasks.add_task(_run_artist_download, job_id, selected, artist_name)
     return {
         "status": "ok",
         "data": {
@@ -3522,12 +3530,15 @@ async def stream_audio_file(path: str, request: Request):
     return await _audio_stream_response(path, request)
 
 
-# ── Pioneer "My Tag" (mode-agnostic — XML + Live both supported) ──────────────
-def _require_live_db():
-    """Backwards-compatible name. Now returns whichever active_db has MyTag support."""
-    if not db.active_db or not hasattr(db.active_db, "list_mytags"):
-        raise HTTPException(409, "MyTag is not available — library not loaded.")
+# ── Pioneer "My Tag" (live mode only: the Rekordbox XML has no field for it) ──
+def _require_live_db(refusal: str = "This only works in Rekordbox live mode."):
+    """The live library. 409 with ``refusal`` in XML mode, which has neither MyTags nor rbox rows."""
+    if not hasattr(db.active_db, "list_mytags"):
+        raise HTTPException(409, refusal)
     return db.active_db
+
+
+_MYTAG_LIVE_ONLY = "MyTags can only be saved in Rekordbox live mode."
 
 
 class MyTagCreateReq(BaseModel):
@@ -3539,8 +3550,10 @@ class TrackMyTagsReq(BaseModel):
 
 
 @app.get("/api/mytags")
-def list_mytags():
-    return _require_live_db().list_mytags()
+def list_mytags() -> list[dict[str, Any]]:
+    """MyTags as [{id, name, group}], groups themselves left out. [] in XML mode."""
+    source = db.active_db
+    return source.list_mytags() if hasattr(source, "list_mytags") else []
 
 
 @app.post("/api/mytags", dependencies=[Depends(require_session)])
@@ -3550,7 +3563,7 @@ def create_mytag(r: MyTagCreateReq):
         raise HTTPException(400, "Tag name is required.")
     _reject_while_rekordbox_runs("editing MyTags")
     try:
-        new_id = _require_live_db().create_mytag(name)
+        new_id = _require_live_db(_MYTAG_LIVE_ONLY).create_mytag(name)
         return {"status": "success", "id": new_id, "name": name}
     except HTTPException:
         raise
@@ -3562,7 +3575,7 @@ def create_mytag(r: MyTagCreateReq):
 def delete_mytag(tag_id: str):
     _reject_while_rekordbox_runs("editing MyTags")
     try:
-        _require_live_db().delete_mytag(tag_id)
+        _require_live_db(_MYTAG_LIVE_ONLY).delete_mytag(tag_id)
         return {"status": "success"}
     except HTTPException:
         raise
@@ -3571,30 +3584,48 @@ def delete_mytag(tag_id: str):
 
 
 @app.get("/api/track/{tid}/mytags")
-def get_track_mytags(tid: str):
-    return _require_live_db().get_track_mytags(tid)
+def get_track_mytags(tid: str) -> list[dict[str, Any]]:
+    """MyTags of one track as [{id, name}]. [] in XML mode."""
+    source = db.active_db
+    return source.get_track_mytags(tid) if hasattr(source, "get_track_mytags") else []
 
 
 @app.post("/api/track/{tid}/mytags", dependencies=[Depends(require_session)])
 def set_track_mytags(tid: str, r: TrackMyTagsReq):
     _reject_while_rekordbox_runs("editing MyTags")
     try:
-        result = _require_live_db().set_track_mytags(tid, r.tag_ids)
+        result = _require_live_db(_MYTAG_LIVE_ONLY).set_track_mytags(tid, r.tag_ids)
         return {"status": "success", **result}
     except HTTPException:
         raise
+    except ValueError as exc:  # a MyTag group instead of a tag
+        raise HTTPException(400, str(exc)) from exc
     except Exception as exc:
         raise HTTPException(500, f"Could not update MyTags: {exc}")
 
 
+def _require_library_track(track_id: str) -> None:
+    """404 for a track the open library does not have (hidden streaming tracks count)."""
+    if db.get_track_details(track_id) is None:
+        raise HTTPException(404, "Track not found")
+
+
 @app.post("/api/track/cues/save", dependencies=[Depends(require_session)])
-def save_cues(r: CueReq):
-    return {"status": "success" if db.save_track_cues(r.track_id, r.cues) else "error"}
+def save_cues(r: CueReq) -> dict[str, str]:
+    """Store the editor's cues of a library track in the app's own override file."""
+    _require_library_track(r.track_id)
+    if not db.save_track_cues(r.track_id, r.cues):
+        raise HTTPException(500, "Could not save the cues.")
+    return {"status": "success"}
 
 
 @app.post("/api/track/grid/save", dependencies=[Depends(require_session)])
-def save_grid(r: GridReq):
-    return {"status": "success" if db.save_track_beatgrid(r.track_id, r.beat_grid) else "error"}
+def save_grid(r: GridReq) -> dict[str, str]:
+    """Store the editor's beat grid of a library track in the app's own override file."""
+    _require_library_track(r.track_id)
+    if not db.save_track_beatgrid(r.track_id, r.beat_grid):
+        raise HTTPException(500, "Could not save the beat grid.")
+    return {"status": "success"}
 
 
 def _tag_file_paths(track_ids: list[str]) -> list[str]:
@@ -3796,19 +3827,6 @@ def _reject_track_delete_in_live_mode(detail: str = _LIVE_DELETE_REFUSED) -> Non
         raise HTTPException(409, detail)
 
 
-@app.post("/api/track/delete", dependencies=[Depends(require_session)])
-def del_trk(r: DeleteTrackReq):
-    _reject_while_rekordbox_runs("deleting tracks")
-    _reject_track_delete_in_live_mode()
-    return {"status": "success" if db.delete_track(r.track_id) else "error"}
-
-
-@app.post("/api/tracks/move", dependencies=[Depends(require_session)])
-def move_t(r: MoveReq):
-    # This might need adjustment for XML mode if we edit XML
-    return {"moved": 0, "errors": ["Not supported in XML-only mode yet"]}
-
-
 @app.post("/api/tools/rename", dependencies=[Depends(require_session)])
 def ren_t(r: RenameReq):
     """Bulk smart-rename audio files on disk using a token pattern.
@@ -3971,6 +3989,7 @@ def evaluate_smart_pl(pid: str, light: bool = True) -> Response:
 
 class UsbHistoryReq(BaseModel):
     drive: str  # e.g. "E:\\"
+    device_id: str | None = None  # the stick `drive` has to be, else 409
 
 
 @app.post("/api/usb/history", dependencies=[Depends(require_session)])
@@ -3980,6 +3999,7 @@ def read_usb_history(r: UsbHistoryReq):
     played tracks in order. Reads only; `date` is null when the player stored none.
     """
     root = stick_root(r.drive)
+    _require_stick_root(r.device_id, root)
     stick = read_stick_plays(root)
     if not stick.read and not stick.warnings:
         raise HTTPException(404, f"No exportLibrary.db or export.pdb on {root}")
@@ -4829,8 +4849,10 @@ def format_swap_picker_subset_counts(
 
 
 @app.get("/api/library/status")
-def get_lib_status():
-    return {
+def get_lib_status() -> dict[str, Any]:
+    """State of the open library. ``loading``: a (re)load runs, ``tracks`` is a partial count."""
+    loading = db.loading
+    status = {
         "loaded": db.loaded,
         "mode": db.mode,
         "path": str(db.xml_path) if db.mode == "xml" else str(db.live_db_path),
@@ -4841,6 +4863,9 @@ def get_lib_status():
         if db.active_db
         else "Idle",
     }
+    # Asked before and after the count: a load may start or end in between.
+    status["loading"] = loading or db.loading
+    return status
 
 
 @app.get("/api/library/quality-stats")
@@ -4877,8 +4902,18 @@ def get_library_quality_stats(background_tasks: BackgroundTasks) -> dict[str, in
 
 @app.post("/api/library/mode", dependencies=[Depends(require_session)])
 def set_lib_mode(r: DBModeReq):
-    logger.info(f"Setting library mode to: {r.mode}")
-    success = db.set_mode(r.mode)
+    """Switch between master.db and the XML library and load it (XML: ``rekordbox.xml``).
+
+    ``load`` false loads nothing: a big file takes half a minute, for nothing when another
+    one is opened next. An XML library still in memory stays open, bound to its own file.
+    ``reason`` + ``message``: the mode is switched, but the XML file was not loaded.
+    """
+    logger.info(f"Setting library mode to: {r.mode} (load={r.load})")
+    with db_lock():
+        success = db.set_mode(r.mode)
+        if success:  # until the load below starts, `loaded` must not speak of the other library
+            db.loaded = db.active_db.loaded
+    answer: dict[str, Any] = {}
     if success:
         # Update settings if remember is on
         s = SettingsManager.load()
@@ -4886,9 +4921,14 @@ def set_lib_mode(r: DBModeReq):
             s["last_lib_mode"] = r.mode
             SettingsManager.save(s)
 
-        db.load_library()  # Reload in new mode
-        logger.info(f"Library reloaded in {r.mode} mode. Tracks: {len(db.tracks)}")
-    return {"status": "success" if success else "error", "mode": db.mode}
+        if r.load:
+            loaded = db.load_library()  # Reload in new mode
+            logger.info(f"Library reloaded in {r.mode} mode. Tracks: {len(db.tracks)}")
+            if not loaded and r.mode == "xml" and db.xml_db.load_failure:
+                failure = _xml_load_failure("rekordbox.xml", *db.xml_db.load_failure)
+                answer = {k: failure[k] for k in ("reason", "message")}
+            _import_waiting_files()
+    return {"status": "success" if success else "error", "mode": db.mode, **answer}
 
 
 @app.post("/api/library/sync", dependencies=[Depends(require_session)])
@@ -4951,6 +4991,7 @@ def load_lib(r: LoadLibReq = Body(default=None)):
             success = db.load_library(xml_path)
             if not success and xml_path and db.xml_db.load_failure:
                 return _xml_load_failure(xml_path, *db.xml_db.load_failure)
+            _import_waiting_files()
             return {
                 "status": "success" if success else "error",
                 "message": "Library loaded" if success else "Failed to load library",
@@ -5124,6 +5165,7 @@ async def scan_folder(r: PathRequest):
     scan_path = Path(path_str)
     if not scan_path.exists() or not scan_path.is_dir():
         raise HTTPException(status_code=404, detail=f"Directory not found: {path_str}")
+    _require_open_library()
 
     from . import import_tracker
 
@@ -5177,6 +5219,7 @@ async def import_paths(r: ImportPathsReq):
       playlist_name: str        — explicit playlist name override.
     """
     await asyncio.to_thread(_reject_while_rekordbox_runs, "importing tracks")
+    _require_open_library()
     raw = r.paths
     if not raw:
         raise HTTPException(status_code=400, detail="'paths' must be a non-empty list")
@@ -5378,7 +5421,7 @@ def clear_import_tasks():
 def get_import_options() -> dict[str, Any]:
     """Convert-on-import targets (encoder availability, sample rates) + backup folder."""
     return import_convert.options_payload(
-        SettingsManager.load(), _validate_export_dir, db.import_refusal
+        SettingsManager.load(), _validate_export_dir, _format_refusal
     )
 
 
@@ -5393,7 +5436,7 @@ def set_import_backup_dir(r: ImportBackupDirReq) -> dict[str, Any]:
     s = SettingsManager.load()
     s[import_convert.SETTINGS_KEY] = value
     SettingsManager.save(s)
-    return import_convert.options_payload(s, _validate_export_dir, db.import_refusal)
+    return import_convert.options_payload(s, _validate_export_dir, _format_refusal)
 
 
 @app.get("/api/artwork")
@@ -5509,6 +5552,9 @@ async def slice_endpoint(r: SliceReq):
 async def render(r: ExportRequest):
     """Render an edit to ``exports/`` and add the file to the library.
 
+    An existing file is never replaced: ``filename`` is the real name, "Edit (2).mp3" when
+    "Edit.mp3" was taken. Cuts with ``timeline_start``, ``duration`` or ``gain``, or a
+    ``volume`` list, are mixed on a timeline; without any of them they are joined in order.
     ``track_id`` is null when no library row was written; ``library_note`` then says why.
     The file is there either way.
     """
@@ -5528,10 +5574,17 @@ async def render(r: ExportRequest):
         # Validating only source_path left the whole sandbox bypassable by
         # putting an arbitrary path in a cut — any readable file could be
         # rendered into an output the caller then downloads.
-        for cut in r.cuts:
+        cuts = [c.model_dump(exclude_unset=True) for c in r.cuts]
+        for cut in cuts:
             cut_src = cut.get("src")
             if cut_src:
                 validate_audio_path(str(cut_src))
+        try:
+            plan = timeline_render.build_plan(
+                cuts, [v.model_dump() for v in r.volume], r.source_path
+            )
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
         # SECURITY: Sanitize output name
         safe_name = Path(r.output_name).name  # Strip any path components
         if not safe_name.endswith((".wav", ".mp3", ".flac")):
@@ -5540,20 +5593,22 @@ async def render(r: ExportRequest):
         edit = await asyncio.to_thread(
             AudioEngine.render_segment,
             r.source_path,
-            r.cuts,
+            cuts,
             safe_name,
             r.fade_in,
             r.fade_out,
             row_refusal=_row_refusal,
+            plan=plan,
         )
+        name = edit.filename or safe_name
         return {
             "status": "success",
             "track_id": edit.track_id,
             "library_note": safe_error_message_str(edit.library_note)
             if edit.library_note
             else None,
-            "filename": safe_name,
-            "download_url": f"/exports/{safe_name}",
+            "filename": name,
+            "download_url": f"/exports/{urllib.parse.quote(name)}",
         }
     except HTTPException:
         raise
@@ -5650,6 +5705,7 @@ def import_audio(
     (``import_convert.ImportConvertOptions``); the uploaded copy is converted first.
     """
     _reject_while_rekordbox_runs("importing tracks")
+    _require_open_library()
     from . import import_tracker
 
     job = None
@@ -5847,7 +5903,7 @@ _converted_lookup = import_convert.LibraryLookup(path_of=_path_of_track, id_of=_
 def folder_watcher_status():
     watcher = folder_watcher.get_watcher()
     if watcher is None:
-        return {"running": False, "folders": [], "pending_imports": 0}
+        return {"running": False, "folders": [], "pending_imports": 0, "waiting_for_library": 0}
     return watcher.status()
 
 
@@ -5935,6 +5991,35 @@ def _graceful_shutdown():
     os._exit(0)
 
 
+def _closed_library_reason() -> str | None:
+    """Why no file can be imported into the XML library now (its file is not open), or None."""
+    return db.import_refusal("") if getattr(db, "mode", None) == "xml" else None
+
+
+def _format_refusal(path: str | Path) -> str | None:
+    """Why the library can never hold a file like ``path``. A closed library passes."""
+    return None if _closed_library_reason() else db.import_refusal(path)
+
+
+def _require_open_library() -> None:
+    """409 before an import starts that could only fail for every file."""
+    reason = _closed_library_reason()
+    if reason:
+        raise LibraryNotOpen(reason)
+
+
+def _import_waiting_files() -> None:
+    """A library was opened: the folder watcher imports what it found before that."""
+    watcher = folder_watcher.get_watcher()
+    if watcher is not None:
+        watcher.library_opened()
+
+
+def _load_library_at_start() -> None:
+    db.load_library()
+    _import_waiting_files()  # a load over the time limit ends after the watcher has started
+
+
 def _start_folder_watcher() -> None:
     """Auto-import audio files dropped into user-configured folders. Each import is a
     task in the import tracker, so the UI shows it and the Library view lists the track."""
@@ -5949,13 +6034,14 @@ def _start_folder_watcher() -> None:
             import_convert.is_converting(path)
             or _is_known_audio_path(path)
             or import_convert.converted_in_library(path, _converted_lookup) is not None
-            or import_refusals.still_refused(path, db.import_refusal)
+            or import_refusals.still_refused(path, _format_refusal)
         )
 
     try:
         watcher = folder_watcher.init_watcher(
-            import_callback=lambda p: import_refusals.attempt(p, _import, db.import_refusal),
+            import_callback=lambda p: import_refusals.attempt(p, _import, _format_refusal),
             is_known_callback=_is_known,
+            library_closed_callback=lambda: _closed_library_reason() is not None,
         )
         cfg = SettingsManager.load()
         scan_folders = cfg.get("scan_folders") or []
@@ -5989,6 +6075,11 @@ async def _on_startup():
         except OSError:
             pass
 
+    stale_beats = await asyncio.to_thread(analysis_pool.purge_stale_beat_files)
+    stale_slices = await asyncio.to_thread(AudioEngine.purge_stale_slices)
+    if stale_beats or stale_slices:
+        logger.info("Purged %d beat temp and %d preview slices", stale_beats, stale_slices)
+
     for stale_file in MUSIC_DIR.glob("*.tmp"):
         with contextlib.suppress(OSError):
             os.remove(stale_file)
@@ -5996,7 +6087,7 @@ async def _on_startup():
     # Req 29: Timeout Handling - Prevent infinite hangs on DB locks during boot
     try:
         logger.info("Auto-loading library with 30s timeout...")
-        await asyncio.wait_for(asyncio.to_thread(db.load_library), timeout=30.0)
+        await asyncio.wait_for(asyncio.to_thread(_load_library_at_start), timeout=30.0)
     except asyncio.TimeoutError:
         logger.error("Library auto-load timed out after 30 seconds (Possible strict DB lock).")
     except Exception as e:
@@ -6117,6 +6208,7 @@ def create_new_lib(r: NewLibReq = Body(default=None)):
     path = r.path if r else None
     try:
         kept = db.create_new_library(path, replace=bool(r and r.replace))
+        _import_waiting_files()
         return {
             "status": "success",
             "message": "New empty library created.",
@@ -6195,6 +6287,7 @@ class UsbSyncReq(BaseModel):
 
 class UsbEjectReq(BaseModel):
     drive: str
+    device_id: str | None = None  # the stick the user confirmed `drive` for
 
 
 class UsbResetReq(BaseModel):
@@ -6244,8 +6337,11 @@ def usb_delete_profile(device_id: str):
 
 @app.get("/api/usb/{device_id}/contents")
 def usb_get_contents(device_id: str):
-    """Get the tracks currently existing on the referenced USB stick."""
-    tracks = UsbProfileManager.get_usb_contents(device_id)
+    """Get the tracks currently existing on the referenced USB stick. 409: its id is not unique."""
+    try:
+        tracks = UsbProfileManager.get_usb_contents(device_id)
+    except DuplicateStickIdError as e:
+        raise HTTPException(409, str(e)) from None
     return {"status": "success", "tracks": tracks}
 
 
@@ -6276,6 +6372,35 @@ def _connected_profile(device_id: str) -> dict:
     if not profile:
         raise HTTPException(404, "Profile not found")
     return profile
+
+
+def _live_stick(device_id: str) -> tuple[str, str]:
+    """(drive, label) of a stick right now, with or without a profile. 409 absent or not unique."""
+    if UsbProfileManager.get_profile(device_id):
+        found = _connected_profile(device_id)
+    else:
+        try:
+            found = UsbDetector.find_connected(device_id) or {}
+        except DuplicateStickIdError as e:
+            raise HTTPException(409, str(e)) from None
+    label = found.get("label") or device_id
+    if not found.get("drive"):
+        raise HTTPException(409, str(StickNotConnectedError(label)))
+    return found["drive"], label
+
+
+def _require_stick_root(device_id: str | None, root: Path, xml_path: str = "") -> None:
+    """409 unless `root` is where this stick is mounted now; 400 for an XML outside `root`.
+
+    Without a `device_id` only the XML path is checked.
+    """
+    if device_id:
+        drive, label = _live_stick(device_id)
+        if not is_root_of(drive, root):
+            logger.warning("[USB] %s is on %s, not on %s: refused", device_id, drive, root)
+            raise HTTPException(409, str(StickNotConnectedError(label)))
+    if xml_path and not Path(xml_path).resolve().is_relative_to(root.resolve()):
+        raise HTTPException(400, "The XML file is not on this stick. Nothing was changed.")
 
 
 def _get_or_create_profile(device_id: str) -> dict:
@@ -6323,6 +6448,7 @@ def usb_sync(r: UsbSyncReq):
     # will fall back to OneLibrary writer which reads from db wrapper directly).
     db_path = getattr(db.active_db, "db_path", None) or getattr(db.active_db, "xml_path", None)
     engine = UsbSyncEngine(str(db_path), profile["drive"], profile.get("filesystem", ""))
+    engine.expected_stick = profile
     results = []
     # Always export both formats so Rekordbox + CDJs auto-detect the stick.
     # Legacy callers that passed only one type are upgraded silently — the
@@ -6371,13 +6497,24 @@ def usb_sync_all():
     for event in UsbActions.update_all(str(db_path)):
         results.append(event)
     last = results[-1] if results else {"stage": "complete", "message": "Nothing to sync"}
-    return {"status": "success", "result": last, "events": results}
+    status = "success" if last.get("stage") == "complete" else "error"
+    return {"status": status, "result": last, "events": results}
 
 
 @app.post("/api/usb/eject", dependencies=[Depends(require_session)])
 def usb_eject(r: UsbEjectReq):
-    """Safely eject a USB drive."""
-    return UsbActions.eject(r.drive)
+    """Safely eject a USB drive.
+
+    With `device_id`: 409 when that stick is absent, its id is not unique, or it is not on
+    the `drive` the user confirmed (Windows gave the letter to another stick meanwhile).
+    """
+    if not r.device_id:
+        return UsbActions.eject(r.drive)
+    drive, label = _live_stick(r.device_id)
+    if not is_root_of(drive, stick_root(r.drive)):
+        logger.warning("[USB] eject: %s is on %s, not on %s", r.device_id, drive, r.drive)
+        raise HTTPException(409, str(StickNotConnectedError(label)))
+    return UsbActions.eject(drive)
 
 
 @app.post("/api/usb/reset", dependencies=[Depends(require_session)])
@@ -6392,10 +6529,16 @@ class UsbInitReq(BaseModel):
 
 @app.post("/api/usb/initialize", dependencies=[Depends(require_session)])
 def usb_initialize(r: UsbInitReq):
-    """Initialize a new Rekordbox library on a USB drive."""
-    if UsbDetector.initialize_usb(r.drive):
-        return {"status": "success", "message": "Library initialized"}
-    raise HTTPException(500, "Failed to initialize library")
+    """Initialize a new Rekordbox library on a USB drive. 409: nothing is plugged in there."""
+    try:
+        UsbDetector.initialize_usb(r.drive)
+    except StickNotConnectedError as e:
+        raise HTTPException(409, str(e)) from None
+    except Exception as e:  # OSError of the drive, or a settings file that cannot be built
+        logger.exception("Failed to initialize USB %s", r.drive)
+        reason = getattr(e, "strerror", None) or str(e) or type(e).__name__
+        raise HTTPException(500, f"Failed to initialize library: {reason}") from e
+    return {"status": "success", "message": "Library initialized"}
 
 
 # ─── MYSETTING / DJM SETTINGS — CDJ + DJM player customisation ─────────────
@@ -6846,6 +6989,7 @@ _PUBLIC_ANALYSIS_FIELDS = frozenset(
         "bpm",
         "key",
         "camelot",
+        "library_key",
         "key_id",
         "duration",
         "lufs",
@@ -7180,10 +7324,18 @@ async def soundcloud_download(data: ScDownloadRequest, request: Request):
         artist=artist,
         duration_ms=data.duration_ms,
         downloadable=downloadable,
-        auth_token=auth_token,
+        get_token=sc_auth.token_for_job if auth_token else None,
         sc_playlist_title=data.sc_playlist_title,
     )
     return {"status": "ok", "data": {"task_id": task_id}}
+
+
+def _sc_http_error(e: Exception) -> HTTPException:
+    """The answer of a SoundCloud route that failed: its true reason, 500 if not SC's fault."""
+    fetch = playlist_fetch_error(e)
+    if fetch is not None:
+        return HTTPException(fetch.status_code, str(fetch))
+    return HTTPException(500, safe_error_message(e))
 
 
 class ScDownloadPlaylistReq(BaseModel):
@@ -7207,10 +7359,18 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
         raise HTTPException(403, f"No write permission: {sc_dir}")
 
     # Fetch full track list
+    likes_note = ""
+    likes_cut_at = 0  # likes loaded when there are more, for the page's own text
     try:
         if r.is_likes:
+            # Capped on purpose: one click must not start thousands of downloads.
             likes = await asyncio.to_thread(SoundCloudPlaylistAPI.get_likes, auth_token)
             sc_tracks = likes.get("tracks", []) if likes else []
+            if likes and likes.get("truncated"):
+                if not sc_tracks:
+                    raise PlaylistFetchError("SoundCloud sent an unreadable answer.")
+                likes_cut_at = len(sc_tracks)
+                likes_note = f" Only the first {likes_cut_at} likes, there are more on SoundCloud."
         else:
             sc_tracks = await asyncio.to_thread(
                 SoundCloudPlaylistAPI.get_full_playlist_tracks,
@@ -7221,7 +7381,11 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
         raise HTTPException(401, "auth_expired")
     except Exception as e:
         logger.error(f"[SC-DL-PL] Failed to fetch tracks: {e}")
-        raise HTTPException(502, f"Could not fetch playlist tracks: {e}")
+        err = playlist_fetch_error(e)
+        raise HTTPException(
+            err.status_code if err else 502,
+            f"Could not fetch playlist tracks: {err or safe_error_message(e)}",
+        )
 
     if not sc_tracks:
         return {
@@ -7241,6 +7405,10 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
     # row that never reached the library, or downloads it anew when its file is gone.
     # Counted as hits, these made the UI offer a force run beside the work started.
     already = 0
+    running = 0  # of these: still being downloaded or imported by an earlier click
+    sc_order = [str(t["id"]) for t in sc_tracks if t.get("id")]
+    # A forced run downloads what the library has, too.
+    library = None if r.force else await asyncio.to_thread(LibraryIndex.from_db, db)
     for t in sc_tracks:
         sc_id = t.get("id")
         title = t.get("title", "")
@@ -7249,10 +7417,11 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
             skipped += 1
             continue
 
-        # Force re-download: wipe registry row so the gate doesn't skip us
+        # Force re-download: wipe the registry row so the gate doesn't skip us, unless
+        # the track is being downloaded or imported right now
         if r.force:
             try:
-                if download_registry.delete_entry(str(sc_id)):
+                if download_registry.delete_finished(str(sc_id)):
                     forced_reset += 1
             except Exception as e:
                 logger.debug(f"[SC-DL-PL] registry delete failed for {sc_id}: {e}")
@@ -7265,11 +7434,15 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
                 artist=artist,
                 duration_ms=t.get("duration", 0),
                 downloadable=t.get("downloadable", False),
-                auth_token=auth_token,
+                get_token=sc_auth.token_for_job,
                 sc_playlist_title=r.playlist_title,
+                sc_order=sc_order,
+                library=library,
             )
             task_ids.append(tid)
-            already += bool((sc_downloader.get_task_status(tid) or {}).get("duplicate"))
+            task = sc_downloader.get_task_status(tid) or {}
+            already += bool(task.get("duplicate"))
+            running += bool(task.get("already_running"))
         except Exception as e:
             logger.warning(f"[SC-DL-PL] Skipped '{title}': {e}")
             skipped += 1
@@ -7278,12 +7451,14 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
         "status": "success",
         "queued": len(task_ids),
         "already_downloaded": already,
+        "already_running": running,
         "skipped": skipped,
         "force_reset": forced_reset,
+        "likes_cut_at": likes_cut_at,
         "task_ids": task_ids,
         "message": (
             f"Queued {len(task_ids) - already} downloads ({already} already downloaded, "
-            f"{skipped} skipped, {forced_reset} reset)."
+            f"{skipped} skipped, {forced_reset} reset).{likes_note}"
         ),
     }
 
@@ -7799,8 +7974,7 @@ async def sync_soundcloud_playlists(r: ScSyncReq, request: Request):
             to_sync = [pl for pl in all_playlists if pl["id"] in r.playlist_ids]
 
             if r.include_likes:
-                likes = await asyncio.to_thread(SoundCloudPlaylistAPI.get_likes, auth_token)
-                to_sync.append(likes)
+                to_sync.append(SC_LIKES_PLAYLIST)
 
             # Off the event loop: one SC fetch per playlist stalled every other request
             # (2.4 s for two playlists in the PC test, minutes for sync-all).
@@ -7809,10 +7983,12 @@ async def sync_soundcloud_playlists(r: ScSyncReq, request: Request):
             total_added = sum(res.get("added", 0) for res in results)
             total_matched = sum(res.get("matched", 0) for res in results)
             total_unmatched = sum(res.get("unmatched", 0) for res in results)
+            failed = sum(1 for res in results if res.get("errors"))
 
             return {
                 "status": "success",
-                "message": f"Synced {len(results)} playlists: {total_added} tracks added, {total_matched} matched, {total_unmatched} not in library",
+                "message": f"Synced {len(results)} playlists: {total_added} tracks added, {total_matched} matched, {total_unmatched} not in library"
+                + (f", {failed} with errors" if failed else ""),
                 "results": results,
             }
         except AuthExpiredError as e:
@@ -7820,7 +7996,7 @@ async def sync_soundcloud_playlists(r: ScSyncReq, request: Request):
             raise HTTPException(401, detail="auth_expired")
         except Exception as e:
             logger.error(f"[SC] Sync failed: {e}")
-            raise HTTPException(500, safe_error_message(e))
+            raise _sc_http_error(e)
 
 
 class ScPreviewReq(BaseModel):
@@ -7845,7 +8021,7 @@ async def preview_soundcloud_matches(r: ScPreviewReq, request: Request):
         engine = SoundCloudSyncEngine(db)
 
         if r.is_likes:
-            playlist_data = await asyncio.to_thread(SoundCloudPlaylistAPI.get_likes, auth_token)
+            playlist_data = SC_LIKES_PLAYLIST
         else:
             all_pls = await asyncio.to_thread(SoundCloudPlaylistAPI.get_playlists, auth_token)
             playlist_data = next((pl for pl in all_pls if pl["id"] == r.playlist_id), None)
@@ -7860,6 +8036,7 @@ async def preview_soundcloud_matches(r: ScPreviewReq, request: Request):
         return {
             "playlist_title": playlist_data.get("title", ""),
             "total": len(matches),
+            "truncated": matches.truncated,
             "matched": matched,
             "unmatched": unmatched,
             "dead": dead,
@@ -7871,7 +8048,7 @@ async def preview_soundcloud_matches(r: ScPreviewReq, request: Request):
         raise HTTPException(401, detail="auth_expired")
     except Exception as e:
         logger.error(f"[SC] preview-matches failed: {e}", exc_info=True)
-        raise HTTPException(500, safe_error_message(e))
+        raise _sc_http_error(e)
 
 
 @app.post("/api/soundcloud/sync-all", dependencies=[Depends(require_session)])
@@ -7893,14 +8070,15 @@ async def sync_all_soundcloud(request: Request):
         try:
             engine = SoundCloudSyncEngine(db)
             all_playlists = await asyncio.to_thread(SoundCloudPlaylistAPI.get_playlists, auth_token)
-            likes = await asyncio.to_thread(SoundCloudPlaylistAPI.get_likes, auth_token)
-            all_playlists.append(likes)
+            all_playlists.append(SC_LIKES_PLAYLIST)
 
             results = await asyncio.to_thread(engine.sync_all, all_playlists, auth_token)
             total_added = sum(res.get("added", 0) for res in results)
+            failed = sum(1 for res in results if res.get("errors"))
             return {
                 "status": "success",
-                "message": f"Synced all {len(results)} playlists: {total_added} tracks added",
+                "message": f"Synced all {len(results)} playlists: {total_added} tracks added"
+                + (f", {failed} with errors" if failed else ""),
                 "results": results,
             }
         except AuthExpiredError as e:
@@ -7908,7 +8086,7 @@ async def sync_all_soundcloud(request: Request):
             raise HTTPException(401, detail="auth_expired")
         except Exception as e:
             logger.error(f"[SC] Sync-all failed: {e}")
-            raise HTTPException(500, safe_error_message(e))
+            raise _sc_http_error(e)
 
 
 class ScMergeReq(BaseModel):
@@ -7939,6 +8117,19 @@ async def merge_soundcloud_playlists(r: ScMergeReq, request: Request):
 
     try:
         engine = SoundCloudSyncEngine(db)
+
+        # ── 0. Read every source first: a failed fetch ends the merge here, before
+        #       the library is touched, so it can neither half-fill the target nor
+        #       pass a playlist as "nothing to lose" to the deletion below.
+        all_playlists = await asyncio.to_thread(SoundCloudPlaylistAPI.get_playlists, auth_token)
+        selected_pls = [pl for pl in all_playlists if pl["id"] in r.playlist_ids]
+        sc_tracks_of: dict = {}
+        for pl in selected_pls:
+            sc_tracks_of[pl["id"]] = await asyncio.to_thread(
+                SoundCloudPlaylistAPI.get_full_playlist_tracks,
+                pl["id"],
+                auth_token,
+            )
 
         # ── 1. Resolve or create merged target playlist ────────────────────────
         merged_name = f"SC_{r.merged_name}"
@@ -7971,21 +8162,14 @@ async def merge_soundcloud_playlists(r: ScMergeReq, request: Request):
             pass
 
         local_tracks = db.tracks if hasattr(db, "tracks") else {}
-        all_playlists = await asyncio.to_thread(SoundCloudPlaylistAPI.get_playlists, auth_token)
-        selected_pls = [pl for pl in all_playlists if pl["id"] in r.playlist_ids]
 
         source_track_sets: dict = {}  # sc_playlist_id → set of local track IDs matched
         added = 0
 
         # ── 3. Match & add tracks ──────────────────────────────────────────────
         for pl in selected_pls:
-            sc_tracks = await asyncio.to_thread(
-                SoundCloudPlaylistAPI.get_full_playlist_tracks,
-                pl["id"],
-                auth_token,
-            )
             matched_for_pl: set = set()
-            for sc_track in sc_tracks:
+            for sc_track in sc_tracks_of[pl["id"]]:
                 matched = engine._fuzzy_match_track(
                     sc_track.get("title", ""),
                     sc_track.get("artist", ""),
@@ -8014,8 +8198,9 @@ async def merge_soundcloud_playlists(r: ScMergeReq, request: Request):
                 skipped_deletion_reason = f"Re-read of merged playlist failed: {ve}"
                 merged_ids_after = set()
 
-            all_ok = True
-            for pl in selected_pls:
+            # A failed re-read leaves nothing to verify against: keep every original.
+            all_ok = skipped_deletion_reason is None
+            for pl in selected_pls if all_ok else []:
                 required = source_track_sets.get(pl["id"], set())
                 missing = required - merged_ids_after
                 if missing:
@@ -8052,9 +8237,12 @@ async def merge_soundcloud_playlists(r: ScMergeReq, request: Request):
         }
     except HTTPException:
         raise
+    except AuthExpiredError as e:
+        logger.warning(f"[SC] Auth expired during merge: {e}")
+        raise HTTPException(401, detail="auth_expired") from e
     except Exception as e:
         logger.error(f"[SC] Merge failed: {e}", exc_info=True)
-        raise HTTPException(500, safe_error_message(e))
+        raise _sc_http_error(e)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -8077,12 +8265,13 @@ class PlayCountResolveRequest(BaseModel):
     resolutions: list[PlayCountResolveItem] = []
     usb_root: str
     usb_xml_path: str = ""
+    device_id: str | None = None  # the stick `usb_root` has to be, else 409
     # Add the new plays of the stick's own history; the server reads them again.
     history: bool = False
 
 
 @app.get("/api/usb/playcount/diff")
-def usb_playcount_diff(usb_root: str, usb_xml_path: str = ""):
+def usb_playcount_diff(usb_root: str, usb_xml_path: str = "", device_id: str | None = None):
     """
     Plays on a USB drive against the play counts of the PC library.
 
@@ -8090,6 +8279,7 @@ def usb_playcount_diff(usb_root: str, usb_xml_path: str = ""):
     track played since the last sync (PC count + new plays), `history` the sessions.
     `source` "xml": no session on the stick, but the XML this app writes: the three-way
     diff of both counts. `source` "none": neither.
+    With `device_id`: 409 when `usb_root` is not where that stick is mounted now.
 
     Returns:
       {status, data: {source, auto: [...], conflicts: [...], last_sync_ts, history,
@@ -8098,8 +8288,9 @@ def usb_playcount_diff(usb_root: str, usb_xml_path: str = ""):
     logger.info("[USB-PC] playcount diff: usb_root=%s xml=%s", usb_root, usb_xml_path)
     if not db.loaded:
         raise HTTPException(status_code=400, detail="Library not loaded")
+    root = stick_root(usb_root)
+    _require_stick_root(device_id, root, usb_xml_path)
     try:
-        root = stick_root(usb_root)
         stick = read_stick_plays(root)
         live = _live_master_db_path() is not None
         if stick.sessions:
@@ -8144,12 +8335,17 @@ async def usb_playcount_resolve(body: PlayCountResolveRequest):
     read again and added to master.db (``new_plays`` in the result). On the stick only
     the app's own sync file changes. 409 without a live library.
 
-    Request body: {resolutions: [...], usb_root, usb_xml_path, history}
+    With ``device_id``: 409 when ``usb_root`` is not where that stick is mounted now.
+
+    Request body: {resolutions: [...], usb_root, usb_xml_path, device_id, history}
     Returns: {status, data: {committed, usb_updated, pc_db_skipped, errors}}
     """
     _reject_while_rekordbox_runs("syncing play counts")
     if body.history:
         master_db = _require_live_master_db("Counting plays")
+    # In a thread: it scans the drives.
+    root = stick_root(body.usb_root)
+    await asyncio.to_thread(_require_stick_root, body.device_id, root, body.usb_xml_path)
     live_db_path = _live_master_db_path()
     pc_db_path = str(live_db_path) if live_db_path is not None else None
     logger.info(
@@ -8162,7 +8358,7 @@ async def usb_playcount_resolve(body: PlayCountResolveRequest):
 
         def _resolve() -> dict:
             if body.history:
-                return add_new_plays(stick_root(body.usb_root), db, master_db)
+                return add_new_plays(root, db, master_db)
             return resolve_playcounts(resolutions_dicts, pc_db_path, body.usb_xml_path)
 
         result = await asyncio.get_event_loop().run_in_executor(None, _resolve)
@@ -8938,10 +9134,19 @@ def _dup_running_job() -> str | None:
     return None
 
 
+def _last_done_dup_job() -> str | None:
+    """The newest scan that has a result: what the view shows after a cancelled or failed one."""
+    done = [k for k, j in _dup_jobs.items() if j.get("status") == "done"]
+    return max(done, key=lambda k: _dup_jobs[k].get("start_time") or 0, default=None)
+
+
 def _prune_dup_jobs() -> None:
+    """Drop the oldest finished jobs, never the last result: cancelled scans must not push it out."""
+    last_done = _last_done_dup_job()
     finished = [k for k, j in _dup_jobs.items() if j.get("status") != "running"]
     for job_id in finished[: max(0, len(finished) - _DUP_JOBS_KEPT)]:
-        _dup_jobs.pop(job_id, None)
+        if job_id != last_done:
+            _dup_jobs.pop(job_id, None)
 
 
 async def _run_duplicate_scan(job_id: str, track_paths: list[str]) -> None:
@@ -9078,13 +9283,17 @@ async def duplicates_latest():
     """
     The newest duplicate scan (running or finished) so a view can re-attach.
 
-    Returns: {status, data: {job_id, ...job} | null}
+    last_done_job_id: the last scan with a result while the newest one has none
+    (running, cancelled, error); null when the newest is done or no result exists.
+
+    Returns: {status, data: {job_id, last_done_job_id, ...job} | null}
     """
     if not _dup_jobs:
         return {"status": "ok", "data": None}
     job_id, job = max(_dup_jobs.items(), key=lambda kv: kv[1].get("start_time") or 0)
+    last_done = None if job.get("status") == "done" else _last_done_dup_job()
     job = await asyncio.to_thread(_dup_job_with_current_plays, job)
-    return {"status": "ok", "data": {"job_id": job_id, **job}}
+    return {"status": "ok", "data": {"job_id": job_id, "last_done_job_id": last_done, **job}}
 
 
 @app.get("/api/duplicates/results")

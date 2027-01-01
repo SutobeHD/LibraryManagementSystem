@@ -13,11 +13,13 @@ import api, {
     exportRekordboxXml,
     rekordboxXmlExportSummary,
 } from '../api/api';
+import { loadListWithRetry } from '../utils/loadRetry';
 import { log } from '../utils/log';
 import { SEARCH_SYNTAX_HINT, filterTracks } from '../utils/trackSearch';
 import { labelPlaylistsSummary } from '../utils/labelPlaylists';
 import { onLibraryTracksChanged } from '../utils/libraryEvents';
 import { refreshTracks } from '../utils/trackRefresh';
+import { libraryErrorText } from '../utils/xmlLibrary';
 import { useToast } from './ToastContext';
 import {
     Folder,
@@ -250,7 +252,10 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
     const [tracks, setTracks] = useState([]);
     const [allTracks, setAllTracks] = useState([]);
     const [loading, setLoading] = useState(false);
-    const [dbLoaded, setDbLoaded] = useState(true);
+    const [playlistFailed, setPlaylistFailed] = useState(false);
+    // 'idle' (no library yet) | 'loading' | 'ready' | 'failed'
+    const [treeState, setTreeState] = useState('idle');
+    const [collectionState, setCollectionState] = useState('idle');
     const [isProcessing, setIsProcessing] = useState(false);
     const playlistMenu = useContextMenu();
     const openPlaylistMenu = playlistMenu.open;
@@ -271,38 +276,61 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
 
     const allPlaylists = useMemo(() => flattenPlaylists(tree), [tree]);
 
-    const loadTree = () => {
-        setLoading(true);
-        api.get('/api/playlists/tree')
-            .then((res) => {
-                if (Array.isArray(res.data)) {
-                    setDbLoaded(true);
-                    setTree(res.data);
-                } else {
-                    setDbLoaded(false);
-                }
-            })
-            .catch((err) => {
-                console.error('Failed to load playlist tree:', err);
-                setDbLoaded(false);
-            })
-            .finally(() => setLoading(false));
+    // Counts the requests per list: only the newest one may fill the view.
+    const treeRunRef = useRef(0);
+    const collectionRunRef = useRef(0);
+    const playlistRunRef = useRef(0);
+
+    const loadTree = useCallback(async () => {
+        const run = ++treeRunRef.current;
+        const isCurrent = () => run === treeRunRef.current;
+        setTreeState('loading');
+        try {
+            const rows = await loadListWithRetry(
+                (config) => api.get('/api/playlists/tree', config),
+                { isCurrent }
+            );
+            if (rows === null) return;
+            setTree(rows);
+            setTreeState('ready');
+        } catch (err) {
+            console.error('Failed to load playlist tree:', err);
+            setTreeState('failed');
+            toast.error(`Playlists not loaded: ${libraryErrorText(err, 'no answer')}`);
+        }
+    }, [toast]);
+
+    const loadAllTracks = useCallback(async () => {
+        const run = ++collectionRunRef.current;
+        const isCurrent = () => run === collectionRunRef.current;
+        setCollectionState('loading');
+        try {
+            const rows = await loadListWithRetry(fetchLibraryTracks, { isCurrent });
+            if (rows === null) return;
+            setAllTracks(rows);
+            setCollectionState('ready');
+        } catch (err) {
+            console.error('Failed to load all tracks', err);
+            setCollectionState('failed');
+            toast.error(`Collection not loaded: ${libraryErrorText(err, 'no answer')}`);
+        }
+    }, [toast]);
+
+    const reloadLibrary = () => {
+        loadTree();
+        loadAllTracks();
     };
 
-    const loadAllTracks = useCallback(() => {
-        fetchLibraryTracks()
-            .then((res) => {
-                if (Array.isArray(res.data)) setAllTracks(res.data);
-            })
-            .catch((err) => console.error('Failed to load all tracks', err));
-    }, []);
-
     useEffect(() => {
-        if (libraryStatus?.loaded) {
-            loadTree();
-            loadAllTracks();
-        }
-    }, [libraryStatus?.loaded, loadAllTracks]);
+        if (!libraryStatus?.loaded) return undefined;
+        loadTree();
+        loadAllTracks();
+        return () => {
+            // Closed, or another library: the answers on their way are not wanted any more.
+            treeRunRef.current += 1;
+            collectionRunRef.current += 1;
+        };
+    }, [libraryStatus?.loaded, loadTree, loadAllTracks]);
 
     // Smart Rename / Batch Comment change rows and imports add some while this view stays
     // mounted but hidden: update the Collection (read it again after an import) and re-read
@@ -317,7 +345,9 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
             if (!selectedPlaylist) return;
             api.get(`/api/playlist/${selectedPlaylist.ID}/tracks?_=${Date.now()}`)
                 .then((res) => {
-                    if (current) setTracks(res.data);
+                    if (!current) return;
+                    setTracks(res.data);
+                    setPlaylistFailed(false);
                 })
                 .catch((err) => console.error('[PlaylistBrowser] playlist reload failed', err));
         });
@@ -331,17 +361,30 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
         setSelectedPlaylist(null);
         setShowCollection(true);
         setPlaylistSearch('');
+        if (collectionState === 'failed') loadAllTracks();
     };
 
-    const handleSelect = (node) => {
+    const handleSelect = async (node) => {
+        const run = ++playlistRunRef.current;
         setSelectedPlaylist(node);
         setShowCollection(false);
         setLoading(true);
         setPlaylistSearch('');
-        api.get(`/api/playlist/${node.ID}/tracks?_=${Date.now()}`).then((res) => {
-            setTracks(res.data);
-            setLoading(false);
-        });
+        try {
+            const rows = await loadListWithRetry(
+                (config) => api.get(`/api/playlist/${node.ID}/tracks?_=${Date.now()}`, config),
+                { isCurrent: () => run === playlistRunRef.current }
+            );
+            if (rows === null) return;
+            setTracks(rows);
+            setPlaylistFailed(false);
+        } catch (err) {
+            console.error('Failed to load playlist tracks', err);
+            setTracks([]);
+            setPlaylistFailed(true);
+            toast.error(`"${node.Name}" not loaded: ${libraryErrorText(err, 'no answer')}`);
+        }
+        setLoading(false);
     };
 
     // "Auto Playlists > By Label": one playlist per label with enough tracks. A re-run
@@ -812,30 +855,14 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
         ]
     );
 
-    if (!loading && tree.length === 0 && !dbLoaded) {
-        return (
-            <div className="flex h-full flex-col items-center justify-center text-ink-muted bg-mx-deepest/50">
-                <Database size={64} className="mb-6 opacity-30 text-amber2" />
-                <h2 className="text-2xl font-bold text-white mb-2">Library Empty</h2>
-                <div className="flex flex-col items-center">
-                    <p className="max-w-md text-center mb-8">
-                        No playlists found. Please try refreshing or check your database connection.
-                    </p>
-                    <button
-                        onClick={loadTree}
-                        className="px-6 py-2 bg-amber2 hover:bg-amber2 rounded-full font-bold text-white transition-all shadow-lg shadow-amber2/20"
-                    >
-                        <RotateCw size={16} className="mr-2 inline" />
-                        Refresh Library
-                    </button>
-                </div>
-            </div>
-        );
-    }
-
     // Determine what to show in the main content area
     const currentViewTitle = showCollection ? 'Collection' : selectedPlaylist?.Name || '';
     const currentViewCount = showCollection ? allTracks.length : tracks.length;
+    // Without rows a running or failed load must not look like an empty library.
+    const collectionLoading = collectionState === 'loading' && allTracks.length === 0;
+    const collectionFailed = collectionState === 'failed' && allTracks.length === 0;
+    const tableLoading = showCollection ? collectionLoading : loading;
+    const tableFailed = showCollection ? collectionFailed : playlistFailed;
 
     return (
         <div className="flex h-full relative">
@@ -859,11 +886,18 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                         </h3>
                         <div className="flex gap-0.5">
                             <button
-                                onClick={loadTree}
+                                onClick={reloadLibrary}
                                 className="p-1.5 hover:bg-white/5 rounded text-ink-muted"
                                 title="Refresh"
                             >
-                                <RotateCw size={12} className={loading ? 'animate-spin' : ''} />
+                                <RotateCw
+                                    size={12}
+                                    className={
+                                        treeState === 'loading' || collectionState === 'loading'
+                                            ? 'animate-spin'
+                                            : ''
+                                    }
+                                />
                             </button>
                             <button
                                 onClick={() => handleCreatePlaylist()}
@@ -909,7 +943,11 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                     <div className="flex-1 min-w-0">
                         <div className="text-[13px] font-semibold truncate">Collection</div>
                         <div className="text-[10px] text-ink-muted font-mono">
-                            {allTracks.length} tracks
+                            {collectionLoading
+                                ? 'Loading…'
+                                : collectionFailed
+                                  ? 'Not loaded'
+                                  : `${allTracks.length} tracks`}
                         </div>
                     </div>
                 </div>
@@ -943,6 +981,19 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                         }
                     }}
                 >
+                    {tree.length === 0 && treeState === 'loading' && (
+                        <div className="px-3 py-2 text-[11px] text-ink-muted">
+                            Loading playlists…
+                        </div>
+                    )}
+                    {tree.length === 0 && treeState === 'failed' && (
+                        <div className="px-3 py-2 text-[11px] text-ink-muted">
+                            Playlists not loaded.{' '}
+                            <button onClick={loadTree} className="text-amber2 hover:underline">
+                                Try again
+                            </button>
+                        </div>
+                    )}
                     {tree.map((n) => (
                         <PlaylistNode
                             key={n.ID}
@@ -1003,11 +1054,15 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                                         )}
                                     </h1>
                                     <p className="text-ink-muted font-mono text-xs mt-0.5">
-                                        {currentViewTracks.length}
-                                        {currentViewTracks.length !== currentViewCount
-                                            ? ` / ${currentViewCount}`
-                                            : ''}{' '}
-                                        TRACKS
+                                        {tableLoading
+                                            ? 'LOADING…'
+                                            : tableFailed
+                                              ? 'NOT LOADED'
+                                              : `${currentViewTracks.length}${
+                                                    currentViewTracks.length !== currentViewCount
+                                                        ? ` / ${currentViewCount}`
+                                                        : ''
+                                                } TRACKS`}
                                     </p>
                                 </div>
                             </div>
@@ -1055,12 +1110,30 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                         </div>
 
                         {/* Track Table */}
-                        {loading ? (
+                        {tableLoading ? (
                             <div className="flex-1 flex items-center justify-center">
                                 <div className="text-amber2 animate-pulse flex flex-col items-center">
                                     <div className="w-10 h-10 border-4 border-amber2 border-t-transparent rounded-full animate-spin mb-4"></div>
                                     <span className="text-sm font-medium">Loading tracks...</span>
                                 </div>
+                            </div>
+                        ) : tableFailed ? (
+                            <div className="flex-1 flex flex-col items-center justify-center text-ink-muted">
+                                <Database size={48} className="mb-4 opacity-30 text-amber2" />
+                                <p className="mb-4 text-sm">
+                                    {showCollection ? 'The collection' : 'This playlist'} could not
+                                    be loaded. The backend may still be busy.
+                                </p>
+                                <button
+                                    onClick={() =>
+                                        showCollection
+                                            ? reloadLibrary()
+                                            : handleSelect(selectedPlaylist)
+                                    }
+                                    className="px-4 py-1.5 bg-mx-card hover:bg-mx-hover rounded-lg text-xs font-bold border border-white/5"
+                                >
+                                    Try again
+                                </button>
                             </div>
                         ) : (
                             <div className="flex-1 overflow-hidden flex flex-col p-3 pt-1">

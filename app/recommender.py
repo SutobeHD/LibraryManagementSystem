@@ -26,7 +26,7 @@ import math
 import os
 import re
 import threading
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -169,15 +169,13 @@ def _bpm_or_none(value: Any) -> float | None:
 
 def build_features(
     tracks: Mapping[str, Mapping[str, Any]],
-    tag_ids: Mapping[str, Iterable[str]] | None = None,
     brightness: Mapping[str, float] | None = None,
 ) -> list[TrackFeatures]:
     """Features of every library track. Only the track rows are read, never a file.
 
-    ``tag_ids`` is for libraries whose rows carry no ``TagIDs`` (XML mode). ``brightness``
-    maps track id to ``mood["brightness"]`` of the analysis; no library stores it today.
+    ``brightness`` maps track id to ``mood["brightness"]`` of the analysis; no library
+    stores it today.
     """
-    tag_ids = tag_ids or {}
     brightness = brightness or {}
     camelot: dict[Any, str | None] = {}
     out = []
@@ -186,7 +184,7 @@ def build_features(
         key = t.get("Key")
         if key not in camelot:
             camelot[key] = to_camelot(key)
-        tags = t.get("TagIDs") or tag_ids.get(tid)
+        tags = t.get("TagIDs")
         out.append(
             TrackFeatures(
                 id=tid,

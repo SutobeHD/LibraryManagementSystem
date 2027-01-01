@@ -1,0 +1,2 @@
+- USB Settings:
+  - Fixed: the page opens with a connected stick that is registered, if there is one. A stick that is not registered says so and points to USB Export instead of showing "Profile not found".

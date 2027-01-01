@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import xml.etree.ElementTree as ET
 from contextlib import contextmanager
 
 import pytest
@@ -915,3 +916,84 @@ def test_revert_without_tag_writes_counts_the_files_left(
     assert db.tracks["1"]["Title"] == "01 - Intro"
     assert stats.files_left == 1
     assert audio.read_bytes() == b"Intro"  # the setting forbids touching the file
+
+
+# --------------------------------------------------------------- XML mode (rows carry "id")
+
+_XML_LIBRARY = """<?xml version="1.0" encoding="UTF-8"?>
+<DJ_PLAYLISTS Version="1.0.0">
+  <PRODUCT Name="rekordbox" Version="6.0.0" Company="AlphaTheta"/>
+  <COLLECTION Entries="3">
+    <TRACK TrackID="11" Name="01 - Intro" Artist="Jack" Location=""/>
+    <TRACK TrackID="12" Name="Strobe (Deadmau5)" Location=""/>
+    <TRACK TrackID="13" Name="Clean Title" Artist="Clean Artist" Location=""/>
+  </COLLECTION>
+  <PLAYLISTS><NODE Type="0" Name="ROOT" Count="0"/></PLAYLISTS>
+</DJ_PLAYLISTS>
+"""
+
+
+@pytest.fixture
+def xml_library(tmp_path):
+    """The real library facade in XML mode on a small file. Yields ``(db, names_on_disk)``."""
+    pytest.importorskip("rbox")
+    from app.database import RekordboxDB
+
+    path = tmp_path / "rekordbox.xml"
+    path.write_text(_XML_LIBRARY, encoding="utf-8")
+    db = RekordboxDB()
+    db.mode = "xml"
+    assert db.load_library(str(path))
+
+    def names_on_disk():
+        return {
+            t.get("TrackID"): (t.get("Name"), t.get("Artist"))
+            for t in ET.parse(path).getroot().iter("TRACK")
+        }
+
+    yield db, names_on_disk
+
+
+def test_xml_row_is_journalled_with_its_id_and_reverted(fresh_db, no_tag_write, xml_library):
+    db, names_on_disk = xml_library
+    assert "ID" not in db.tracks["11"]  # the shape this test is about
+    before = names_on_disk()
+    run_id, applied = applier.apply_fixes(
+        db, [applier.FixRequest("11", 4, "Title", "Intro", "01 - Intro")], rule_ids=[4]
+    )
+    assert applied == 1
+    assert names_on_disk() == {**before, "11": ("Intro", "Jack")}
+    (mut,) = fresh_db.get_mutations(run_id)
+    assert mut["before_json"]["ID"] == "11"
+    assert mut["before_json"]["Title"] == "01 - Intro"
+
+    assert applier.revert_run(db, run_id) == 1
+    assert fresh_db.get_run(run_id)["status"] == schema.RUN_REVERTED
+    assert names_on_disk()["11"] == before["11"]
+    assert db.tracks["11"]["Title"] == "01 - Intro"
+
+
+def test_xml_row_without_an_artist_attribute_can_be_reverted(fresh_db, no_tag_write, xml_library):
+    db, names_on_disk = xml_library
+    assert db.tracks["12"]["Artist"] is None
+    fixes = [
+        applier.FixRequest("12", 1, "Artist", "Deadmau5", ""),
+        applier.FixRequest("12", 1, "Title", "Strobe", "Strobe (Deadmau5)"),
+    ]
+    run_id, applied = applier.apply_fixes(db, fixes, rule_ids=[1])
+    assert applied == 2
+    assert names_on_disk()["12"] == ("Strobe", "Deadmau5")
+
+    assert applier.revert_run(db, run_id) == 2
+    assert fresh_db.get_run(run_id)["status"] == schema.RUN_REVERTED
+    assert names_on_disk()["12"] == ("Strobe (Deadmau5)", "")
+
+
+def test_the_image_id_of_a_live_row_is_its_own(fresh_db, lock_counter, no_tag_write):
+    db = FakeDB({"1": {"ID": "1", "id": "other", "Title": "01 - Intro", "path": None}})
+    run_id, _ = applier.apply_fixes(
+        db, [applier.FixRequest("1", 4, "Title", "Intro")], rule_ids=[4]
+    )
+    (mut,) = fresh_db.get_mutations(run_id)
+    assert mut["before_json"]["ID"] == "1"
+    assert "id" not in mut["before_json"]

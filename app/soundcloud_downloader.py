@@ -29,6 +29,7 @@ control. Explicit gates:
     returns them — SC only does this for accounts with an active Go+
     subscription. We never probe for higher quality than the user has paid
     for.
+  - Encrypted (DRM) transcodings are never touched; the card says so.
   - No re-encoding of HLS segments: ffmpeg is invoked with `-c copy` which
     just repackages the existing AAC/MP3 bytes into a standard container.
 
@@ -52,6 +53,9 @@ POST-DOWNLOAD PIPELINE
   2. Registry update (status = downloaded)
   3. Background: BPM/key analysis → registry update (status = analyzed)
   4. Background: Auto-import into library + auto-sort into matching SC playlist
+
+A playlist request also passes the library (sc_library_link): a track that is already
+there in good quality is linked into SC_<title> instead of downloaded.
 """
 
 import contextlib
@@ -63,19 +67,22 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING
-from urllib.parse import urlparse
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urljoin, urlparse
 
 import requests
 
 from . import download_registry as registry
 from .config import MUSIC_DIR
 from .ffmpeg_resolver import resolve_for_encoder, resolve_for_protocols
+from .slot_queue import SlotQueue
 
 if TYPE_CHECKING:
     from .artist_store.recognizer import Recognition
+    from .sc_library_link import LibraryHit, LibraryIndex
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +129,14 @@ _SC_FIRST_PARTY_HOST_SUFFIXES = (
 _FFMPEG_PROTOCOL_WHITELIST = "https,tls,tcp,crypto,httpproxy"
 # What an HLS fetch cannot do without; crypto/httpproxy stay optional.
 _HLS_REQUIRED_PROTOCOLS = ("https", "tls", "tcp")
+
+# Small files the app reads into memory (HLS playlists, covers): a cap each, redirects
+# followed by hand so that every hop passes the allowlist.
+_MAX_PLAYLIST_BYTES = 10 * 1024 * 1024
+_MAX_ARTWORK_BYTES = 10 * 1024 * 1024
+_MAX_REDIRECTS = 5
+_MAX_NESTED_PLAYLISTS = 16
+_MAX_HLS_LINE = 4095  # ffmpeg cuts a longer playlist line, so it would read another URL
 
 _PLAIN_STREAM_PROTOCOLS = ("progressive", "hls")
 _QUALITY_RANK = {"hq": 2, "sq": 1, "lq": 0}
@@ -291,6 +306,26 @@ def _is_allowed_cdn_url(url: str) -> bool:
     )
 
 
+_PRINTABLE_URL_RE = re.compile(r"[\x21-\x5b\x5d-\x7e]+")  # ASCII, no space, no backslash
+_URL_IN_TEXT_RE = re.compile(r"https?://[^\s'\"]+")
+
+
+def _is_fetchable_url(url: str) -> bool:
+    """``_is_allowed_cdn_url``, https only, and spelled so that every URL parser agrees.
+
+    A backslash or user info lets two parsers read two different hosts out of one URL
+    (``https://evil.example\\@sndcdn.com/``): checked here, fetched there.
+    """
+    if not _PRINTABLE_URL_RE.fullmatch(url) or not url.lower().startswith("https://"):
+        return False
+    return _is_allowed_cdn_url(url) and "@" not in urlparse(url).netloc
+
+
+def _hosts_only(text: str) -> str:
+    """``text`` with every URL cut down to its host: ffmpeg's errors quote signed URLs."""
+    return _URL_IN_TEXT_RE.sub(lambda m: f"<{_url_host(m.group(0))}>", text)
+
+
 # ── Network helpers ────────────────────────────────────────────────────────────
 
 # The downloader's own calls to api / api-v2 back off on HTTP 429: a playlist burst
@@ -331,6 +366,80 @@ def _api_get(url: str, **kwargs) -> requests.Response:
         time.sleep(wait)
         fallback *= 2
     raise SoundCloudRateLimited(f"HTTP 429 from {_url_host(url)}")
+
+
+class StreamRefusal(Enum):
+    """Why a track has no stream to download; the value is the text the user reads."""
+
+    DRM = (
+        "Download fehlgeschlagen: Der Track ist DRM-geschützt. SoundCloud liefert ihn nur "
+        "verschlüsselt aus, solche Streams lädt die App nicht."
+    )
+    PREVIEW = (
+        "Download fehlgeschlagen: Für dein Konto gibt es nur die 30-Sekunden-Vorschau "
+        "(Go+ ohne Abo)."
+    )
+    NO_ACCESS = (
+        "Download fehlgeschlagen: SoundCloud verweigert deinem Konto den Zugriff "
+        "(privat oder Paywall)."
+    )
+    UNAVAILABLE = (
+        "Download fehlgeschlagen: kein verfügbarer Stream. Der Track ist gelöscht, privat "
+        "oder gesperrt."
+    )
+    NETWORK = (
+        "Download fehlgeschlagen: SoundCloud war nicht erreichbar oder hat fehlerhaft "
+        "geantwortet. Bitte später erneut versuchen."
+    )
+
+
+class StreamUnavailable(RuntimeError):
+    """No stream this account may download; ``str()`` is the text for the user."""
+
+    def __init__(self, reason: StreamRefusal) -> None:
+        super().__init__(reason.value)
+        self.reason = reason
+
+
+class _FetchRefused(RuntimeError):
+    """A small fetch the guards or the server turned down. The text names hosts only."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def _fetch_small(url: str, max_bytes: int, auth_token: str | None = None) -> tuple[bytes, str]:
+    """GET a playlist or cover into memory; returns (body, URL it really came from).
+
+    Every redirect hop has to pass ``_is_fetchable_url`` before it is requested, and the
+    token goes to first-party hosts only. Raises ``_FetchRefused`` or
+    ``requests.RequestException``.
+    """
+    for _hop in range(_MAX_REDIRECTS + 1):
+        if not _is_fetchable_url(url):
+            raise _FetchRefused(f"URL outside the CDN allowlist, host={_url_host(url)}")
+        headers = {"User-Agent": _UA}
+        if auth_token and _is_sc_first_party_url(url):
+            headers["Authorization"] = f"OAuth {auth_token}"
+        with requests.get(
+            url, headers=headers, stream=True, timeout=_API_TIMEOUT, allow_redirects=False
+        ) as resp:
+            location = resp.headers.get("Location")
+            if 300 <= resp.status_code < 400 and location:
+                url = urljoin(url, location)
+                continue
+            if resp.status_code != 200:
+                raise _FetchRefused(
+                    f"HTTP {resp.status_code} from {_url_host(url)}", resp.status_code
+                )
+            body = bytearray()
+            for chunk in resp.iter_content(chunk_size=65_536):
+                body += chunk
+                if len(body) > max_bytes:
+                    raise _FetchRefused(f"more than {max_bytes} bytes from {_url_host(url)}")
+            return bytes(body), url
+    raise _FetchRefused(f"more than {_MAX_REDIRECTS} redirects, last host={_url_host(url)}")
 
 
 def _resolve_official_download_url(
@@ -387,21 +496,18 @@ def _resolve_official_download_url(
                     sc_track_id,
                 )
                 return None
-            logger.info("[SC-DL] Resolved to: %s", final_url[:120])
+            logger.info("[SC-DL] Resolved to host=%s", _url_host(final_url))
             return final_url
 
     except requests.HTTPError as exc:
         code = exc.response.status_code if exc.response is not None else "?"
-        logger.error(
-            "[SC-DL] HTTP %s resolving download URL for sc_id=%s: %s",
-            code,
-            sc_track_id,
-            exc,
-        )
+        logger.error("[SC-DL] HTTP %s resolving download URL for sc_id=%s", code, sc_track_id)
         return None
     except requests.RequestException as exc:
         logger.error(
-            "[SC-DL] Network error resolving download URL (sc_id=%s): %s", sc_track_id, exc
+            "[SC-DL] Network error resolving download URL (sc_id=%s): %s",
+            sc_track_id,
+            type(exc).__name__,
         )
         return None
     except SoundCloudRateLimited as exc:  # the stream path below has its own backoff
@@ -459,7 +565,7 @@ def _normalize_track_id(raw) -> str | None:
 def _resolve_stream_via_transcodings(
     sc_track_id: str,
     auth_token: str | None,
-) -> dict | None:
+) -> dict:
     """
     Resolve a signed CDN stream URL via the v2 `media.transcodings[]` array.
 
@@ -470,10 +576,9 @@ def _resolve_stream_via_transcodings(
     Returns a dict:
         {url: <signed CDN URL>, protocol: "progressive"|"hls",
          mime_type: str, quality: "sq"|"hq"}
-    Or None if:
-      - The track has no usable (non-snipped) transcoding for this account.
-      - SC denies access (401/403) — paywall or removed content.
-      - A network error occurs.
+    Raises StreamUnavailable with the reason: DRM only, preview only, no access
+    (401/403), nothing there, or a network error. A rate limit that outlasts the
+    backoff stays SoundCloudRateLimited.
     """
     from .soundcloud_api import get_sc_web_client_id
 
@@ -486,7 +591,7 @@ def _resolve_stream_via_transcodings(
         client_id = get_sc_web_client_id()
     except RuntimeError as exc:
         logger.error("[SC-DL] No client_id available for sc_id=%s: %s", sc_track_id, exc)
-        return None
+        raise StreamUnavailable(StreamRefusal.NETWORK) from exc
     params = {"client_id": client_id}
 
     # Step 1 — fetch v2 track metadata (includes media.transcodings[]) ────────
@@ -495,6 +600,7 @@ def _resolve_stream_via_transcodings(
     # does — client_id alone is enough for public tracks.
     track_data = None
     used_auth = bool(auth_token)
+    refusal = StreamRefusal.NO_ACCESS
     attempts = []
     if auth_token:
         attempts.append((auth_headers, "auth"))
@@ -515,6 +621,16 @@ def _resolve_stream_via_transcodings(
                     sc_track_id,
                 )
                 continue  # try next variant
+            if resp.status_code in (404, 410):
+                logger.info(
+                    "[SC-DL] v2 metadata HTTP %s on attempt=%s for sc_id=%s",
+                    resp.status_code,
+                    attempt_label,
+                    sc_track_id,
+                )
+                if refusal is not StreamRefusal.NETWORK:
+                    refusal = StreamRefusal.UNAVAILABLE
+                continue
             resp.raise_for_status()
             track_data = resp.json()
             used_auth = attempt_label == "auth"
@@ -524,8 +640,9 @@ def _resolve_stream_via_transcodings(
                 "[SC-DL] v2 metadata fetch error attempt=%s sc_id=%s: %s",
                 attempt_label,
                 sc_track_id,
-                exc,
+                type(exc).__name__,
             )
+            refusal = StreamRefusal.NETWORK
             continue
         except ValueError:
             logger.warning(
@@ -533,14 +650,12 @@ def _resolve_stream_via_transcodings(
                 attempt_label,
                 sc_track_id,
             )
+            refusal = StreamRefusal.NETWORK
             continue
 
     if track_data is None:
-        logger.warning(
-            "[SC-DL] No stream access for sc_id=%s (both auth and anon refused — paywall/removed)",
-            sc_track_id,
-        )
-        return None
+        logger.warning("[SC-DL] No track data for sc_id=%s (reason=%s)", sc_track_id, refusal.name)
+        raise StreamUnavailable(refusal)
 
     transcodings = (track_data.get("media") or {}).get("transcodings") or []
     track_auth = track_data.get("track_authorization")
@@ -550,7 +665,7 @@ def _resolve_stream_via_transcodings(
             "[SC-DL] sc_id=%s has no transcodings (private/removed/unavailable)",
             sc_track_id,
         )
-        return None
+        raise StreamUnavailable(StreamRefusal.UNAVAILABLE)
 
     # Legal gate: reject 30s-preview (`snipped`) transcodings — those are what
     # SC serves when the user has NO full access to the track. Downloading the
@@ -563,7 +678,7 @@ def _resolve_stream_via_transcodings(
             "user has no full streaming access. Skipping.",
             sc_track_id,
         )
-        return None
+        raise StreamUnavailable(StreamRefusal.PREVIEW)
 
     # Only plain streams: `cbc-/ctr-encrypted-hls` is DRM and stays untouched (legal
     # boundary). Ranked before choosing — picking first and checking after failed a
@@ -573,13 +688,17 @@ def _resolve_stream_via_transcodings(
         for t in full_transcodings
         if (t.get("format") or {}).get("protocol") in _PLAIN_STREAM_PROTOCOLS
     ]
+    protocols = sorted({str((t.get("format") or {}).get("protocol")) for t in full_transcodings})
+    encrypted = any("encrypted" in protocol for protocol in protocols)
+    # What is left to say when no plain stream can be had.
+    no_plain = StreamRefusal.DRM if encrypted else StreamRefusal.UNAVAILABLE
     if not playable:
         logger.warning(
             "[SC-DL] sc_id=%s offers no plain stream (protocols=%s) — DRM or unsupported",
             sc_track_id,
-            sorted({str((t.get("format") or {}).get("protocol")) for t in full_transcodings}),
+            protocols,
         )
-        return None
+        raise StreamUnavailable(no_plain)
 
     # Rank: hq (Go+) > sq > lq, then progressive > hls (simpler muxing), then a fixed
     # bitrate preset over adaptive `abr_*`. Without the lq step a list that starts
@@ -592,8 +711,8 @@ def _resolve_stream_via_transcodings(
         fixed = 0 if str(t.get("preset") or "").startswith("abr") else 1
         return (quality, proto, fixed)
 
-    def _sign(tc_url: str) -> tuple[dict | None, bool]:
-        """(signed body, denied). `denied`: every attempt got 401/403."""
+    def _sign(tc_url: str) -> tuple[dict | None, StreamRefusal]:
+        """(signed body, why not). NO_ACCESS only when every attempt got 401/403."""
         # `tc_url` comes out of a response body, so the token rides along only when
         # it points at SoundCloud itself.
         with_auth = used_auth
@@ -610,6 +729,7 @@ def _resolve_stream_via_transcodings(
         if with_auth:
             sign_attempts.append((base_headers, "anon-fallback"))
         denials = 0
+        failure = no_plain
         for s_headers, s_label in sign_attempts:
             try:
                 resp = _api_get(tc_url, headers=s_headers, params=sign_params, timeout=_API_TIMEOUT)
@@ -623,8 +743,10 @@ def _resolve_stream_via_transcodings(
                         sc_track_id,
                     )
                     denials += resp.status_code in (401, 403)
+                    if resp.status_code >= 500:
+                        failure = StreamRefusal.NETWORK
                     continue
-                return resp.json(), False
+                return resp.json(), failure
             except requests.RequestException as exc:
                 logger.warning(
                     "[SC-DL] Transcoding sign error %s sc_id=%s: %s",
@@ -632,13 +754,15 @@ def _resolve_stream_via_transcodings(
                     sc_track_id,
                     type(exc).__name__,
                 )
+                failure = StreamRefusal.NETWORK
             except ValueError:
                 logger.warning(
                     "[SC-DL] Transcoding sign non-JSON %s sc_id=%s",
                     s_label,
                     sc_track_id,
                 )
-        return None, denials == len(sign_attempts)
+                failure = StreamRefusal.NETWORK
+        return None, StreamRefusal.NO_ACCESS if denials == len(sign_attempts) else failure
 
     # Step 2 — resolve the signed CDN URL, best candidate first ───────────────────
     # A candidate whose signing fails hands over to the next: the adaptive `abr_sq`
@@ -646,25 +770,30 @@ def _resolve_stream_via_transcodings(
     # 401/403 is SoundCloud refusing this account — respected, no other candidate.
     signed = None
     best: dict = {}
+    refusal = no_plain
     for candidate in sorted(playable, key=_rank, reverse=True):
         tc_url = candidate.get("url")
         if not tc_url:
             continue
-        signed, denied = _sign(tc_url)
+        signed, failure = _sign(tc_url)
         if signed is not None and signed.get("url"):
             best = candidate
             break
         signed = None
-        if denied:
+        if failure is StreamRefusal.NO_ACCESS:
+            refusal = failure
             break
+        if failure is StreamRefusal.NETWORK:
+            refusal = failure
 
     if signed is None:
         logger.warning(
-            "[SC-DL] Transcoding sign denied for sc_id=%s (all %d candidates failed)",
+            "[SC-DL] No signed stream for sc_id=%s (%d candidates, reason=%s)",
             sc_track_id,
             len(playable),
+            refusal.name,
         )
-        return None
+        raise StreamUnavailable(refusal)
 
     fmt = best.get("format") or {}
     protocol = fmt.get("protocol")
@@ -685,6 +814,79 @@ def _resolve_stream_via_transcodings(
         "mime_type": mime,
         "quality": quality,
     }
+
+
+# Overlapping on purpose (lookahead): a quoted "URI=" cannot hide the real attribute
+# behind it. ffmpeg also takes an unquoted value and one without its closing quote.
+_HLS_URI_ATTR_RE = re.compile(r"""(?=URI=(?:"([^"]*)|([^,\s"]*)))""")
+_URI_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:")
+
+
+def _resolve_hls_uri(base: str, uri: str) -> str:
+    """Absolute https URL of a playlist entry on an allowed host, or ``_FetchRefused``."""
+    if not _PRINTABLE_URL_RE.fullmatch(uri):
+        raise _FetchRefused("playlist entry with unusual characters")
+    if _URI_SCHEME_RE.match(uri) and not uri.lower().startswith("https://"):
+        raise _FetchRefused(f"playlist entry with scheme {uri.split(':', 1)[0][:20]!r}")
+    url = urljoin(base, uri)
+    if not _is_fetchable_url(url):
+        raise _FetchRefused(f"playlist names a host outside the allowlist: {_url_host(url)}")
+    return url
+
+
+def _read_hls_playlist(url: str, auth_token: str | None) -> tuple[str, list[str], list[str]]:
+    """Fetch one m3u8: (URL it came from, nested playlist URLs, every other URL in it).
+
+    Read the way ffmpeg reads it — lines end at CR, LF or NUL, a URI may stand in any
+    tag — so nothing ffmpeg would fetch goes unchecked.
+    """
+    body, base = _fetch_small(url, _MAX_PLAYLIST_BYTES, auth_token)
+    lines = [
+        line.rstrip(" \t\v\f")
+        for line in re.split(r"[\r\n\0]", body.decode("utf-8", errors="replace"))
+    ]
+    if lines[0] != "#EXTM3U":
+        raise _FetchRefused(f"no HLS playlist from {_url_host(base)}")
+    playlists: list[str] = []
+    media: list[str] = []
+    variant_next = has_segments = False
+    for line in lines[1:]:
+        if len(line) > _MAX_HLS_LINE:
+            raise _FetchRefused("playlist line too long")
+        if line.startswith("#"):
+            variant_next = variant_next or line.startswith("#EXT-X-STREAM-INF:")
+            target = playlists if line.startswith("#EXT-X-MEDIA:") else media
+            for match in _HLS_URI_ATTR_RE.finditer(line):
+                uri = match.group(1) or match.group(2)
+                if uri:
+                    target.append(_resolve_hls_uri(base, uri))
+        elif line:
+            (playlists if variant_next else media).append(_resolve_hls_uri(base, line))
+            has_segments = has_segments or not variant_next
+            variant_next = False
+    if has_segments and "#EXT-X-ENDLIST" not in lines:
+        # ffmpeg would fetch an open-ended playlist again and again, unchecked.
+        raise _FetchRefused(f"open-ended HLS playlist from {_url_host(base)}")
+    return base, playlists, media
+
+
+def _check_hls_playlist(m3u8_url: str, auth_token: str | None) -> tuple[str, bool]:
+    """Check every host an HLS playlist sends ffmpeg to, nested playlists one level deep.
+
+    Returns the playlist URL after its redirects and whether every URL is SoundCloud's
+    own: ffmpeg sends one header set to all of them. Raises ``_FetchRefused`` (foreign
+    host, not a playlist, too large) or ``requests.RequestException``.
+    """
+    base, nested, urls = _read_hls_playlist(m3u8_url, auth_token)
+    nested = list(dict.fromkeys(nested))
+    if len(nested) > _MAX_NESTED_PLAYLISTS:
+        raise _FetchRefused(f"{len(nested)} nested playlists")
+    for nested_url in nested:
+        sub_base, deeper, sub_urls = _read_hls_playlist(nested_url, auth_token)
+        if deeper:
+            raise _FetchRefused("playlists nested more than one level deep")
+        urls += [nested_url, sub_base, *sub_urls]
+    return base, all(_is_sc_first_party_url(url) for url in (base, *urls))
 
 
 def _download_hls_to_temp(
@@ -732,6 +934,19 @@ def _download_hls_to_temp(
         )
         return None
 
+    # ffmpeg's protocol whitelist knows no hosts: read the playlist first and check every
+    # URL in it. ffmpeg then fetches the same signed playlist again from the checked URL.
+    try:
+        m3u8_url, all_first_party = _check_hls_playlist(m3u8_url, auth_token)
+    except _FetchRefused as exc:
+        logger.warning("[SC-DL] HLS playlist refused: %s", exc)
+        return None
+    except requests.RequestException as exc:
+        logger.error(
+            "[SC-DL] HLS playlist fetch failed host=%s: %s", _url_host(m3u8_url), type(exc).__name__
+        )
+        return None
+
     with tempfile.NamedTemporaryFile(prefix="rbpro_sc_", suffix=ext, delete=False) as tf:
         out_path = Path(tf.name)
 
@@ -750,17 +965,15 @@ def _download_hls_to_temp(
         "-user_agent",
         _UA,
     ]
-    # PRIVACY: only forward the OAuth token if the m3u8 endpoint is SC
-    # first-party. Most HLS playlists live on cf-hls-media.sndcdn.com, which
-    # IS first-party — but the rare AWS-backed playlist would otherwise have
-    # received the user's bearer token in every segment fetch.
+    # PRIVACY: ffmpeg sends one header set to the playlist and to every segment, so
+    # the OAuth token rides along only when all of those URLs are SC first-party.
     # NOTE: where the token IS sent, it does land in the OS process listing
     # (ffmpeg accepts headers only as CLI args). Acceptable trade-off — a
     # local attacker who can read process args can already read the OS
     # keyring on the same machine. The alternative (Python-side segment
     # download + offline mux) doubles complexity for ~zero defensive benefit
     # on a single-user desktop app.
-    if auth_token and _is_sc_first_party_url(m3u8_url):
+    if auth_token and all_first_party:
         cmd += ["-headers", f"Authorization: OAuth {auth_token}\r\n"]
     cmd += ["-i", m3u8_url, "-c", "copy"]
     # Hard cap on muxed output size — defence against a malicious playlist
@@ -784,7 +997,7 @@ def _download_hls_to_temp(
             logger.error(
                 "[SC-DL] ffmpeg failed (code %d): %s",
                 result.returncode,
-                (result.stderr or "")[:500],
+                _hosts_only(result.stderr or "")[:500],
             )
             out_path.unlink(missing_ok=True)
             return None
@@ -901,7 +1114,9 @@ def _stream_file_to_temp(
         return tmp_path
 
     except requests.RequestException as exc:
-        logger.error("[SC-DL] Streaming failed from %s: %s", download_url[:80], exc)
+        logger.error(
+            "[SC-DL] Streaming failed from host=%s: %s", _url_host(download_url), type(exc).__name__
+        )
         if tmp_path is not None:
             tmp_path.unlink(missing_ok=True)
         return None
@@ -951,7 +1166,7 @@ def _fetch_sc_metadata(
             logger.warning("[SC-DL] metadata for tags skipped: %s", exc)
             return None
         except (requests.RequestException, ValueError) as exc:
-            logger.debug("[SC-DL] metadata fetch failed (%s): %s", label, exc)
+            logger.debug("[SC-DL] metadata fetch failed (%s): %s", label, type(exc).__name__)
             continue
     return None
 
@@ -961,21 +1176,47 @@ def _fetch_artwork_bytes(artwork_url: str | None) -> bytes | None:
 
     SC's artwork_url returns 100x100 (-large.jpg) by convention. The same CDN
     serves -t500x500.jpg for the bigger version we want embedded in the file.
-    Returns the bytes or None on any error (404, network, timeout).
+    Returns JPEG or PNG bytes, or None on any problem (foreign host, 404, network,
+    too large, not an image): a missing cover never costs the download.
     """
     if not artwork_url:
         return None
     hi_res = artwork_url.replace("-large.", "-t500x500.")
     try:
-        resp = requests.get(hi_res, headers={"User-Agent": _UA}, timeout=_API_TIMEOUT)
-        if resp.status_code == 404 and hi_res != artwork_url:
-            # Fallback to original size
-            resp = requests.get(artwork_url, headers={"User-Agent": _UA}, timeout=_API_TIMEOUT)
-        resp.raise_for_status()
-        return resp.content
-    except requests.RequestException as exc:
-        logger.debug("[SC-DL] artwork fetch failed: %s", exc)
+        try:
+            data, _ = _fetch_small(hi_res, _MAX_ARTWORK_BYTES)
+        except _FetchRefused as exc:
+            if exc.status != 404 or hi_res == artwork_url:
+                raise
+            data, _ = _fetch_small(artwork_url, _MAX_ARTWORK_BYTES)  # the original size
+    except _FetchRefused as exc:
+        logger.warning("[SC-DL] artwork skipped: %s", exc)
         return None
+    except requests.RequestException as exc:
+        logger.warning(
+            "[SC-DL] artwork fetch failed host=%s: %s", _url_host(artwork_url), type(exc).__name__
+        )
+        return None
+    if not data.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")):
+        logger.warning("[SC-DL] artwork skipped: neither JPEG nor PNG")
+        return None
+    return data
+
+
+def _cover_url(sc_meta: dict, file_path: Path) -> str | None:
+    """The track's artwork, else the uploader's avatar, as SoundCloud itself shows it.
+
+    The avatar never replaces a cover the file already carries (an original upload), and
+    SoundCloud's placeholder picture is no cover.
+    """
+    if sc_meta.get("artwork_url"):
+        return sc_meta["artwork_url"]
+    avatar = (sc_meta.get("user") or {}).get("avatar_url")
+    if not avatar or "default_avatar" in avatar:
+        return None
+    from . import audio_tags
+
+    return None if audio_tags.read_artwork(file_path) else avatar
 
 
 def _recognize_download(sc_meta: dict) -> "Recognition | None":
@@ -1014,7 +1255,7 @@ def _apply_sc_metadata(
       created_at     → year (YYYY only)
       permalink_url  → ID3 COMM / Vorbis comment (origin URL)
       pub_meta.isrc  → ID3 TSRC / Vorbis isrc
-      artwork_url    → ID3 APIC / MP4 covr / FLAC Picture
+      artwork_url    → ID3 APIC / MP4 covr / FLAC Picture (else user.avatar_url)
       sc_playlist    → ID3 TALB / MP4 ©alb (when provided — useful for filing)
 
     Best-effort — never raises. Returns True on partial/full success.
@@ -1048,7 +1289,7 @@ def _apply_sc_metadata(
         # The library already stores it in the DB; file-level ISRC is optional.
         logger.debug("[SC-DL] ISRC available but not yet wired into audio_tags: %s", isrc)
 
-    artwork_bytes = _fetch_artwork_bytes(sc_meta.get("artwork_url"))
+    artwork_bytes = _fetch_artwork_bytes(_cover_url(sc_meta, file_path))
 
     try:
         # The file is this download's own output, seconds old: a backup copy would only
@@ -1302,11 +1543,23 @@ def _dedup_record(sc_track_id: str) -> dict | None:
 
 # ── Downloader ─────────────────────────────────────────────────────────────────
 
+#: At the same time, over all requests. A playlist click used to start one download and
+#: one full analysis thread per track, which froze the PC from about 50 tracks on.
+MAX_PARALLEL_DOWNLOADS = 3
+MAX_PARALLEL_ANALYSES = 1
+#: rbox holds the GIL for a whole playlist write (0.1 to 0.9 s), and any other thread gets
+#: one step in between. So links start once a request has handed over all its tracks (no
+#: new one for LINK_SETTLE_S), and leave a gap for other requests after each write.
+LINK_SETTLE_S = 1.0
+LINK_GAP_S = 0.05
+
 
 class SoundCloudDownloader:
     """
     Queue-based manager for SoundCloud downloads.
-    Each download runs in its own daemon thread.
+    ``MAX_PARALLEL_DOWNLOADS`` downloads and ``MAX_PARALLEL_ANALYSES`` analysis + import
+    jobs run at a time in daemon threads; the rest waits as "Queued" (for a download) or
+    "Waiting" (downloaded, for the analysis).
 
     Public API:
       download_track(...)    → task_id str  (returns immediately)
@@ -1318,6 +1571,14 @@ class SoundCloudDownloader:
     def __init__(self) -> None:
         self.tasks: dict[str, dict] = {}
         self._lock = threading.Lock()
+        self._downloads = SlotQueue("sc-dl", MAX_PARALLEL_DOWNLOADS)
+        self._analyses = SlotQueue("sc-analyze", MAX_PARALLEL_ANALYSES)
+        self._links = SlotQueue("sc-link", 1)
+        self._last_request = 0.0  # time.monotonic() of the last download_track call
+        # Look-up, add and move of one playlist entry are one step (_auto_add_to_playlist).
+        self._playlist_lock = threading.Lock()
+        # sc id -> other playlist requests that met the track in flight: linked at its end.
+        self._followers: dict[str, list[tuple[str, Sequence[str] | None]]] = {}
 
     # ── Public entry point ─────────────────────────────────────────────────────
 
@@ -1330,9 +1591,11 @@ class SoundCloudDownloader:
         artist: str,
         duration_ms: int = 0,
         downloadable: bool,
-        auth_token: str | None = None,
+        get_token: Callable[[], str] | None = None,
         sc_playlist_title: str | None = None,
         on_complete: Callable | None = None,
+        sc_order: Sequence[str] | None = None,
+        library: "LibraryIndex | None" = None,
     ) -> str:
         """
         Queue a track for download. Returns a task_id immediately.
@@ -1351,11 +1614,18 @@ class SoundCloudDownloader:
           title, artist     : Track metadata for file naming + registry
           duration_ms       : Track duration in ms (from SC API)
           downloadable      : Must be True — from SC API 'downloadable' field
-          auth_token        : OAuth access token (required for most downloads)
+          get_token         : Gives the OAuth access token. Called when the job starts, not
+                              when it is queued: a token lives about an hour, a playlist
+                              can wait longer. None = no login, anonymous access
           sc_playlist_title : Optional source playlist name for auto-sort
           on_complete       : Optional callback(task_id: str, success: bool, file_path: Path | None)
+          sc_order          : The playlist request's track ids in SoundCloud's order: the
+                              track takes its place in SC_<title>. None = a single track,
+                              which goes before the waiting tracks of a playlist.
+          library           : Strict lookup; a hit is linked instead of downloaded
         """
-        task_id = f"sc_{sc_track_id}_{int(time.time())}"
+        self._last_request = time.monotonic()
+        task_id = self._new_task_id(sc_track_id)
 
         # Note: `downloadable` is kept as a signal (preferred path: original
         # uploaded file via /tracks/{id}/download), but no longer a hard gate.
@@ -1381,7 +1651,18 @@ class SoundCloudDownloader:
                     file_path=retry_file,
                     sc_playlist_title=sc_playlist_title,
                     on_complete=on_complete,
+                    sc_order=sc_order,
                 )
+            in_flight = existing.get("status") in registry.IN_FLIGHT
+            if in_flight and sc_playlist_title:
+                # Its own job links it only into the playlist it was started for.
+                with self._lock:
+                    waiting = self._followers.setdefault(str(sc_track_id), [])
+                    if all(title_ != sc_playlist_title for title_, _ in waiting):
+                        waiting.append((sc_playlist_title, sc_order))
+                # Finished meanwhile: that job may have looked before the line above.
+                existing = registry.get_record(sc_track_id) or existing
+                in_flight = existing.get("status") in registry.IN_FLIGHT
             logger.info(
                 "[SC-DL] Skipped download sc_id=%s '%s' — already in registry. "
                 "Linking to playlist if applicable.",
@@ -1408,13 +1689,7 @@ class SoundCloudDownloader:
                     )
                 except Exception as exc:
                     logger.debug("[SC-DL] registry self-heal skipped: %s", exc)
-            sorted_into_pl = False
-            if sc_playlist_title and local_track_id:
-                try:
-                    self._auto_add_to_playlist(str(local_track_id), sc_playlist_title)
-                    sorted_into_pl = True
-                except Exception as exc:
-                    logger.warning("[SC-DL] Playlist link on skip failed: %s", exc)
+            links = bool(sc_playlist_title and local_track_id)
             self._set_task(
                 task_id,
                 {
@@ -1424,15 +1699,15 @@ class SoundCloudDownloader:
                     "title": title,
                     "artist": artist,
                     "playlist_title": sc_playlist_title or "",
-                    "status": "Linked" if sorted_into_pl else "Skipped",
-                    "progress": 100,
+                    "status": "Queued" if links else "Skipped",
+                    "progress": 0 if links else 100,
                     "duplicate": True,
+                    "already_running": in_flight,
+                    "note": "Läuft bereits, kein zweiter Download" if in_flight else None,
                     "error": None,
                     "start_time": time.time(),
                     "stage_history": [
-                        {"stage": "Skipped", "ts": time.time()},
-                        *([{"stage": "Sorting", "ts": time.time()}] if sorted_into_pl else []),
-                        *([{"stage": "Completed", "ts": time.time()}] if sorted_into_pl else []),
+                        {"stage": "Queued" if links else "Skipped", "ts": time.time()}
                     ],
                     "local_track_id": local_track_id,
                     "bpm": existing.get("bpm"),
@@ -1440,9 +1715,28 @@ class SoundCloudDownloader:
                     "file_path": existing.get("file_path"),
                 },
             )
+            if sc_playlist_title and local_track_id:
+                self._queue_link(task_id, str(local_track_id), sc_playlist_title, sc_order)
             if on_complete:
                 on_complete(task_id, True, None)
             return task_id
+
+        # ── Gate: Library — link a good local file instead of downloading it ──
+        if library is not None and not downloadable:
+            hit = library.find(title=title, artist=artist, duration_ms=duration_ms)
+            if hit is not None:
+                return self._link_library_track(
+                    task_id,
+                    hit,
+                    sc_track_id=sc_track_id,
+                    url=sc_permalink_url,
+                    title=title,
+                    artist=artist,
+                    duration_ms=duration_ms,
+                    sc_playlist_title=sc_playlist_title,
+                    sc_order=sc_order,
+                    on_complete=on_complete,
+                )
 
         # Register as 'downloading' immediately to block parallel duplicates
         registry.register_download(
@@ -1464,11 +1758,11 @@ class SoundCloudDownloader:
                 "title": title,
                 "artist": artist,
                 "playlist_title": sc_playlist_title or "",
-                "status": "Starting",
+                "status": "Queued",
                 "progress": 0,
                 "error": None,
                 "start_time": time.time(),
-                "stage_history": [{"stage": "Starting", "ts": time.time()}],
+                "stage_history": [{"stage": "Queued", "ts": time.time()}],
                 "local_track_id": None,
                 "bpm": None,
                 "key": None,
@@ -1477,6 +1771,30 @@ class SoundCloudDownloader:
         )
 
         def _run() -> None:
+            # The card's clock and the "abandoned task" check count work, not waiting.
+            self._update_task(task_id, start_time=time.time())
+            try:
+                auth_token = get_token() if get_token else None
+            except Exception as exc:
+                from .soundcloud_api import AuthExpiredError
+
+                # Never on without it: the file would be the stream instead of the
+                # original, and count as downloaded.
+                logger.warning(
+                    "[SC-DL] No token for sc_id=%s, not downloaded: %s",
+                    sc_track_id,
+                    type(exc).__name__,
+                )
+                err = (
+                    "SoundCloud-Anmeldung abgelaufen. Bitte neu anmelden und erneut laden."
+                    if isinstance(exc, AuthExpiredError)
+                    else "SoundCloud-Anmeldung konnte nicht erneuert werden. Später erneut laden."
+                )
+                registry.mark_failed(sc_track_id, err)
+                self._update_task(task_id, status="Failed", error=err)
+                if on_complete:
+                    on_complete(task_id, False, None)
+                return
             try:
                 self._do_download(
                     task_id=task_id,
@@ -1489,6 +1807,7 @@ class SoundCloudDownloader:
                     auth_token=auth_token,
                     sc_playlist_title=sc_playlist_title,
                     on_complete=on_complete,
+                    sc_order=sc_order,
                 )
             except Exception as exc:
                 logger.error(
@@ -1502,9 +1821,127 @@ class SoundCloudDownloader:
                 if on_complete:
                     on_complete(task_id, False, None)
 
-        thread = threading.Thread(target=_run, daemon=True, name=f"sc-dl-{sc_track_id}")
-        thread.start()
+        self._downloads.submit(_run, first=sc_order is None)
         return task_id
+
+    def _new_task_id(self, sc_track_id: str) -> str:
+        """A second click within the same second must not overwrite the running card."""
+        base = f"sc_{sc_track_id}_{int(time.time())}"
+        with self._lock:
+            task_id, n = base, 2
+            while task_id in self.tasks:
+                task_id = f"{base}_{n}"
+                n += 1
+            return task_id
+
+    def _link_library_track(
+        self,
+        task_id: str,
+        hit: "LibraryHit",
+        *,
+        sc_track_id: str,
+        url: str,
+        title: str,
+        artist: str,
+        duration_ms: int,
+        sc_playlist_title: str | None,
+        sc_order: Sequence[str] | None,
+        on_complete: Callable | None,
+    ) -> str:
+        """Use the library's own file: registry row + SC_<title> entry, no download."""
+        logger.info(
+            "[SC-DL] sc_id=%s '%s' is in the library as %s (%s, %d kbps): linked, not downloaded",
+            sc_track_id,
+            title,
+            hit.track_id,
+            hit.path.suffix.lstrip("."),
+            hit.bitrate,
+        )
+        registry.register_download(
+            sc_track_id=sc_track_id,
+            title=title,
+            artist=artist,
+            duration_ms=duration_ms,
+            sc_permalink_url=url,
+            sc_playlist_title=sc_playlist_title,
+            file_path=hit.path,
+            file_format=hit.path.suffix.lower().lstrip("."),
+            status="downloaded",
+        )
+        registry.update_analysis(
+            sc_track_id=sc_track_id, bpm=hit.bpm, key_str=hit.key, local_track_id=hit.track_id
+        )
+        now = time.time()
+        status = "Queued" if sc_playlist_title else "Skipped"
+        self._set_task(
+            task_id,
+            {
+                "id": task_id,
+                "sc_track_id": sc_track_id,
+                "url": url or "",
+                "title": title,
+                "artist": artist,
+                "playlist_title": sc_playlist_title or "",
+                "status": status,
+                "progress": 0 if sc_playlist_title else 100,
+                "duplicate": True,
+                "library_match": True,
+                "note": "Schon in der Library, nicht geladen",
+                "error": None,
+                "start_time": now,
+                "stage_history": [{"stage": status, "ts": now}],
+                "local_track_id": hit.track_id,
+                "bpm": hit.bpm,
+                "key": hit.key,
+                "file_path": str(hit.path),
+            },
+        )
+        if sc_playlist_title:
+            self._queue_link(task_id, hit.track_id, sc_playlist_title, sc_order)
+        if on_complete:
+            on_complete(task_id, True, None)
+        return task_id
+
+    def _queue_link(
+        self,
+        task_id: str,
+        local_track_id: str,
+        sc_playlist_title: str,
+        sc_order: Sequence[str] | None,
+    ) -> None:
+        """Put a track that needs no download into SC_<title>, in the background.
+
+        Done inside the request, 60 of them came near or passed the UI's 10 s request
+        timeout and stopped the whole backend meanwhile.
+        """
+
+        def _link() -> None:
+            time.sleep(LINK_GAP_S)
+            while time.monotonic() - self._last_request < LINK_SETTLE_S:
+                time.sleep(LINK_GAP_S)
+            self._update_task(task_id, status="Sorting", progress=98)
+            try:
+                linked = self._auto_add_to_playlist(local_track_id, sc_playlist_title, sc_order)
+            except BaseException as exc:  # an rbox (pyo3) panic is no Exception
+                logger.error(
+                    "[SC-DL] Linking track %s into 'SC_%s' failed: %s",
+                    local_track_id,
+                    sc_playlist_title,
+                    exc,
+                    exc_info=True,
+                )
+                linked = False
+            if linked:
+                self._update_task(task_id, status="Linked", progress=100)
+                return
+            self._update_task(
+                task_id,
+                status="Skipped",
+                progress=100,
+                note=f"Nicht in die Playlist 'SC_{sc_playlist_title}' eingetragen",
+            )
+
+        self._links.submit(_link)
 
     # ── Core download logic ────────────────────────────────────────────────────
 
@@ -1521,6 +1958,7 @@ class SoundCloudDownloader:
         auth_token: str | None,
         sc_playlist_title: str | None,
         on_complete: Callable | None,
+        sc_order: Sequence[str] | None = None,
     ) -> None:
         """Full download + hash + registry pipeline. Runs in a background thread."""
 
@@ -1557,19 +1995,15 @@ class SoundCloudDownloader:
                     )
 
             if source is None:
-                source = _resolve_stream_via_transcodings(sc_track_id, auth_token)
-
-            if source is None:
-                err = (
-                    "Download fehlgeschlagen: kein verfügbarer Stream. "
-                    "Entweder ist der Track privat/gelöscht, oder dein Konto "
-                    "hat keinen vollen Zugriff (Paywall/Go+ ohne Abo)."
-                )
-                self._update_task(task_id, status="Failed", error=err)
-                registry.mark_failed(sc_track_id, err)
-                if on_complete:
-                    on_complete(task_id, False, None)
-                return
+                try:
+                    source = _resolve_stream_via_transcodings(sc_track_id, auth_token)
+                except StreamUnavailable as exc:
+                    err = str(exc)
+                    self._update_task(task_id, status="Failed", error=err)
+                    registry.mark_failed(sc_track_id, err)
+                    if on_complete:
+                        on_complete(task_id, False, None)
+                    return
 
             # Step 2 — Download by protocol ────────────────────────────────────
             self._update_task(task_id, status="Downloading", progress=15)
@@ -1697,9 +2131,8 @@ class SoundCloudDownloader:
                 on_complete(task_id, True, final_path)
 
             # Step 6 — Trigger background analysis (must not raise) ────────────
-            self._update_task(task_id, status="Analyzing", progress=88)
             self._trigger_analysis_async(
-                sc_track_id, final_path, sc_playlist_title, task_id=task_id
+                sc_track_id, final_path, sc_playlist_title, task_id=task_id, sc_order=sc_order
             )
 
         except Exception as exc:
@@ -1769,15 +2202,21 @@ class SoundCloudDownloader:
         file_path: Path,
         sc_playlist_title: str | None,
         task_id: str | None = None,
+        sc_order: Sequence[str] | None = None,
     ) -> None:
         """
-        Spawn a daemon thread to run BPM/key analysis and auto-import.
+        Queue BPM/key analysis and auto-import ("Waiting" until a slot is free).
         Errors here must NOT bubble up — the download itself already succeeded.
         """
 
         def _analyze() -> None:
             local_track_id: str | None = None
             try:
+                if task_id and (self.get_task_status(task_id) or {}).get("import_retry"):
+                    # A retry card only: the download set these itself. Without a
+                    # format_source/-target, nothing says what SoundCloud had served.
+                    label = _format_label(file_path)
+                    self._update_task(task_id, format_result=None if label == "?" else label)
                 # Mark as analyzing in registry
                 registry.register_download(
                     sc_track_id=sc_track_id,
@@ -1851,12 +2290,16 @@ class SoundCloudDownloader:
                 if sc_playlist_title:
                     if task_id:
                         self._update_task(task_id, status="Sorting", progress=98)
-                    self._auto_add_to_playlist(local_track_id, sc_playlist_title)
+                    self._auto_add_to_playlist(local_track_id, sc_playlist_title, sc_order)
+                with self._lock:
+                    followers = self._followers.pop(str(sc_track_id), [])
+                for other_title, other_order in followers:
+                    self._auto_add_to_playlist(local_track_id, other_title, other_order)
 
                 if task_id:
                     self._update_task(task_id, status="Completed", progress=100)
 
-            except Exception as exc:
+            except BaseException as exc:  # an rbox (pyo3) panic is no Exception
                 logger.error(
                     "[SC-DL] Background analysis failed for sc_id=%s: %s",
                     sc_track_id,
@@ -1872,8 +2315,9 @@ class SoundCloudDownloader:
                         task_id, status="Analysis Failed", progress=100, error=str(exc)
                     )
 
-        thread = threading.Thread(target=_analyze, daemon=True, name=f"sc-analyze-{sc_track_id}")
-        thread.start()
+        if task_id:
+            self._update_task(task_id, status="Waiting", progress=88)
+        self._analyses.submit(_analyze)
 
     def _mark_import_failed(self, task_id: str | None, sc_track_id: str, reason: str) -> None:
         """Registry 'import_failed' (the dedup gate retries it) + a truthful task status."""
@@ -1899,10 +2343,11 @@ class SoundCloudDownloader:
         file_path: Path,
         sc_playlist_title: str | None,
         on_complete: Callable | None,
+        sc_order: Sequence[str] | None = None,
     ) -> str:
         """Analyse + import a file whose earlier import failed; nothing is downloaded."""
         logger.info("[SC-DL] Import retry sc_id=%s from %s", sc_track_id, file_path.name)
-        # Before the thread starts: a second request meanwhile sees 'analyzing' and skips.
+        # Before the job is queued: a second request meanwhile sees 'analyzing' and skips.
         registry.register_download(sc_track_id=sc_track_id, title="", artist="", status="analyzing")
         now = time.time()
         self._set_task(
@@ -1914,11 +2359,11 @@ class SoundCloudDownloader:
                 "title": title,
                 "artist": artist,
                 "playlist_title": sc_playlist_title or "",
-                "status": "Analyzing",
+                "status": "Waiting",
                 "progress": 88,
                 "error": None,
                 "start_time": now,
-                "stage_history": [{"stage": "Analyzing", "ts": now}],
+                "stage_history": [{"stage": "Waiting", "ts": now}],
                 "import_retry": True,
                 "local_track_id": None,
                 "bpm": None,
@@ -1928,7 +2373,9 @@ class SoundCloudDownloader:
         )
         if on_complete:
             on_complete(task_id, True, None)  # no new file, as for a dedup skip
-        self._trigger_analysis_async(sc_track_id, file_path, sc_playlist_title, task_id=task_id)
+        self._trigger_analysis_async(
+            sc_track_id, file_path, sc_playlist_title, task_id=task_id, sc_order=sc_order
+        )
         return task_id
 
     def _auto_import(
@@ -1975,11 +2422,24 @@ class SoundCloudDownloader:
         if target:
             logger.info("[SC-DL] ANLZ written → %s", target)
 
-    def _auto_add_to_playlist(self, local_track_id: str, sc_playlist_title: str) -> None:
+    def _auto_add_to_playlist(
+        self,
+        local_track_id: str,
+        sc_playlist_title: str,
+        sc_order: Sequence[str] | None = None,
+    ) -> bool:
         """
-        Add the imported track to the matching local SC_ playlist.
+        Add the imported track to the matching local SC_ playlist, at its SoundCloud place
+        when ``sc_order`` names the playlist's order. A track already in there stays put.
         Creates the playlist if it doesn't exist (via SoundCloudSyncEngine).
+        False when the track is not in it afterwards.
         """
+        with self._playlist_lock:
+            return self._add_and_place(local_track_id, sc_playlist_title, sc_order)
+
+    def _add_and_place(
+        self, local_track_id: str, sc_playlist_title: str, sc_order: Sequence[str] | None
+    ) -> bool:
         try:
             from .database import db
             from .soundcloud_api import SoundCloudSyncEngine
@@ -1988,7 +2448,7 @@ class SoundCloudDownloader:
             pid = engine.find_or_create_playlist(sc_playlist_title)
             if not pid:
                 logger.warning("[SC-DL] Could not find/create playlist for '%s'", sc_playlist_title)
-                return
+                return False
 
             # A re-run of a playlist download links every already-downloaded track
             # again; live mode's add never checks membership, so it stacked copies.
@@ -2002,7 +2462,7 @@ class SoundCloudDownloader:
                     sc_playlist_title,
                     pid,
                 )
-                return
+                return True
 
             add_fn = (
                 db.add_track_to_playlist
@@ -2010,21 +2470,58 @@ class SoundCloudDownloader:
                 else (db.active_db.add_track_to_playlist if hasattr(db, "active_db") else None)
             )
             if add_fn:
-                add_fn(pid, local_track_id)
+                if not add_fn(pid, local_track_id):
+                    logger.warning("[SC-DL] Track %s not added to pid=%s", local_track_id, pid)
+                    return False
                 logger.info(
                     "[SC-DL] Auto-sorted track %s into 'SC_%s' (pid=%s)",
                     local_track_id,
                     sc_playlist_title,
                     pid,
                 )
-            else:
-                logger.warning("[SC-DL] DB has no add_track_to_playlist method.")
+                if sc_order:
+                    self._place_in_order(db, pid, str(local_track_id), sc_order)
+                return True
+            logger.warning("[SC-DL] DB has no add_track_to_playlist method.")
 
         except Exception as exc:
             logger.error(
                 "[SC-DL] auto_add_to_playlist failed (playlist='%s'): %s",
                 sc_playlist_title,
                 exc,
+            )
+        return False
+
+    def _place_in_order(
+        self, db: Any, pid: str, local_track_id: str, sc_order: Sequence[str]
+    ) -> None:
+        """Move a just added track behind its nearest SoundCloud predecessor in the list.
+
+        Downloads finish in any order. Only the new entry moves, so what the user put into
+        the list, or moved there, keeps its order. Without a predecessor it goes before
+        its nearest successor, and without that it stays at the end.
+        """
+        imported = registry.local_track_ids(sc_order)
+        rank: dict[str, int] = {}
+        for pos, sc_id in enumerate(sc_order):
+            if sc_id in imported:
+                rank.setdefault(imported[sc_id], pos)
+        mine = rank.get(local_track_id)
+        if mine is None or not hasattr(db, "reorder_playlist_track"):
+            return
+        others = [t for t in map(str, db.get_playlist_track_ids(pid)) if t != local_track_id]
+        placed = [(rank[t], index) for index, t in enumerate(others) if t in rank]
+        before = [entry for entry in placed if entry[0] < mine]
+        after = [entry for entry in placed if entry[0] > mine]
+        if before:
+            target = max(before)[1] + 1
+        elif after:
+            target = min(after)[1]
+        else:
+            return
+        if target < len(others) and not db.reorder_playlist_track(pid, local_track_id, target):
+            logger.warning(
+                "[SC-DL] Track %s stays at the end of playlist %s: move failed", local_track_id, pid
             )
 
     # ── State helpers ──────────────────────────────────────────────────────────
