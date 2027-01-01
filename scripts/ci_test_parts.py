@@ -28,18 +28,25 @@ ROOT = Path(__file__).resolve().parent.parent
 # per line; the time from one test line to the next, summed per file. Runners differ: in
 # run 52596237356 test_usb_cues.py took 416 s and test_usb_metadata_sync_modes.py 241 s.
 # test_usb_cues.py was missing here, so its part ran into the 15 minutes of the job.
+# Measured on a PC and scaled by 1.2 (test_usb_identity_everywhere.py: 76 s there, 88 s here):
+# saved_plays, sync_all_scope, offline_source, metadata_sync(_modes), play_history, manager
+# and library_format_swap. Not measured again although it grew: test_usb_same_name.py.
 SECONDS: dict[str, int] = {
     "tests/test_usb_same_name.py": 385,
     "tests/test_usb_cues.py": 340,
+    "tests/test_usb_offline_source.py": 217,
+    "tests/test_usb_metadata_sync_modes.py": 209,
     "tests/test_usb_foreign_backup.py": 208,
-    "tests/test_usb_metadata_sync_modes.py": 195,
-    "tests/test_usb_offline_source.py": 146,
     "tests/test_usb_history.py": 119,
+    "tests/test_usb_saved_plays.py": 118,
     "tests/test_usb_identity_everywhere.py": 88,
+    "tests/test_usb_sync_all_scope.py": 69,
     "tests/test_analysis.py": 57,
+    "tests/test_usb_play_history.py": 42,
+    "tests/test_usb_metadata_sync.py": 42,
     "tests/test_track_vectors.py": 33,
     "tests/test_usb_artwork_resync.py": 32,
-    "tests/test_usb_play_history.py": 30,
+    "tests/test_library_format_swap.py": 25,
     "tests/test_release_files.py": 20,
     "tests/test_anlz_reference_parse.py": 18,
     "tests/test_duplicate_scan.py": 17,
@@ -50,7 +57,6 @@ SECONDS: dict[str, int] = {
     "tests/test_library_measure_audio.py": 9,
     "tests/test_onelibrary_template_refs.py": 9,
     "tests/test_bpm_regression_grid.py": 9,
-    "tests/test_usb_metadata_sync.py": 9,
     "tests/test_quality_audit.py": 7,
     "tests/test_rb_sandbox.py": 7,
     "tests/test_sc_playlist_queue.py": 7,
@@ -60,6 +66,7 @@ SECONDS: dict[str, int] = {
     "tests/test_smart_list_perf.py": 5,
     "tests/test_filetype_repair.py": 5,
     "tests/test_usb_export_fields.py": 5,
+    "tests/test_usb_manager.py": 5,
 }
 _OTHER_SECONDS = 0.3
 _COLLECT_TIMEOUT_S = 600
