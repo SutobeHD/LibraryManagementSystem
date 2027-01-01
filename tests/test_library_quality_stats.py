@@ -1,4 +1,4 @@
-"""GET /api/library/quality-stats — lossless/lossy counts by file extension (B16).
+"""GET /api/library/quality-stats — lossless/lossy counts (B16; MP4 codecs: test_lossy_by_codec).
 
 Only rows whose file exists count; rows with a known extension and no file are ``missing``.
 """
