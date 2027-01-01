@@ -17,7 +17,8 @@ import pytest
 pytest.importorskip("rbox", reason="pyrekordbox not installed on this platform")
 
 import app.database as dbmod
-from app.database import RekordboxXMLDB
+from app import rekordbox_bridge
+from app.database import RekordboxDB, RekordboxXMLDB
 
 _NOW_S = 1_800_000_000.0
 _NOW_MS = 1_800_000_000_000
@@ -73,8 +74,11 @@ def test_new_lists_and_tracks_of_one_clock_step_stay_apart(
     for pid, tid in ((first, one), (first, two), (second, three)):
         assert db.add_track_to_playlist(pid, tid)
 
-    assert [folder, first, second, smart] == [f"pl_{_NOW_MS + i}" for i in range(4)]
-    assert [one, two, three] == [str(_NOW_MS + i) for i in range(3)]
+    assert folder == f"pl_{_NOW_MS}"
+    assert one == str(_NOW_MS)
+    assert len({folder, first, second, smart}) == 4
+    assert all(pid.startswith("pl_") for pid in (first, second, smart))
+    assert len({one, two, three}) == 3
     expected = {
         "Folder": ("0", "ROOT", []),
         "First": ("1", "Folder", ["One", "Two"]),
@@ -120,3 +124,26 @@ def test_an_id_from_a_saved_library_is_not_given_again(db: RekordboxXMLDB, tmp_p
         str(_NOW_MS): "Old",
         str(_NOW_MS + 1): "New",
     }
+
+
+def test_an_xml_import_adds_every_track(
+    db: RekordboxXMLDB, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``import_library`` adds track after track, many in one clock step."""
+    names = [f"T{i}" for i in range(300)]
+    source = tmp_path / "source.xml"
+    source.write_text(
+        '<DJ_PLAYLISTS Version="1.0.0"><COLLECTION>'
+        + "".join(f'<TRACK Name="{n}" Location="file://localhost/C:/M/{n}.mp3"/>' for n in names)
+        + "</COLLECTION></DJ_PLAYLISTS>",
+        encoding="utf-8",
+    )
+    facade = RekordboxDB()
+    monkeypatch.setattr(facade, "mode", "xml")
+    monkeypatch.setattr(facade, "xml_db", db)
+    monkeypatch.setattr(rekordbox_bridge, "db", facade)
+
+    result = rekordbox_bridge.RekordboxBridge.import_library(str(source))
+
+    assert (result["added"], result["errors"]) == (300, [])
+    assert sorted(t["Title"] for t in db.tracks.values()) == sorted(names)

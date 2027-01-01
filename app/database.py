@@ -284,10 +284,13 @@ def _free_id(taken: Container[str], prefix: str = "") -> str:
     """``prefix`` + the current millisecond, counted up until it is not in ``taken``.
 
     The clock on Windows moves in steps of about 15 ms, so calls in one step read the same time.
+    The step doubles because an import adds tracks faster than the clock runs: counting by
+    one, 20,000 tracks took 11 s.
     """
-    number = int(time.time() * 1000)
+    number, step = int(time.time() * 1000), 1
     while f"{prefix}{number}" in taken:
-        number += 1
+        number += step
+        step *= 2
     return f"{prefix}{number}"
 
 
