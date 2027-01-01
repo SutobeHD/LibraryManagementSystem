@@ -2600,6 +2600,25 @@ Load an uploaded Rekordbox XML as the XML library (``POST /api/xml/import``).
 
 ## frontend/src/ — React Frontend
 
+### `frontend/src/api/announceRows.js`
+
+announcedWrites.js with the app's axios calls and the window event.
+
+- `announceRollback()` — import { announceLibraryTracksChanged } from '../utils/libraryEvents'; import { createRollbackAnnou…
+
+### `frontend/src/api/announcedWrites.js`
+
+Library writes that other views have to hear about (utils/libraryEvents.js): a Name Fixer job, its revert and a converter rollback.
+
+- `rowChanges()` — const isRefused = (error) => { const status = error?.response?.status; return status >= 400 && stat…
+- `createRowAnnouncer()` — `(fields, ids?) => Promise`: reads the library once and announces its rows.
+- `createJobRunner()` — `(start, { changed, onProgress, isCancelled }) => Promise<{ start, result }>`: starts a backend job…
+- `createRollbackAnnouncer()` — `(error?) => Promise`: to be called once after the rollback request, with its error if it failed.
+
+### `frontend/src/api/announcedWrites.test.js`
+
+node --test frontend/src/api/announcedWrites.test.js After a Name Fixer job, its revert and a converter rollback the open views hear about …
+
 ### `frontend/src/api/api.js`
 
 ─── EC2: Runtime detection of Tauri context ───────────────────────────────────
@@ -2641,7 +2660,10 @@ metadataFixer — HTTP surface of the metadata (artist/title) fixer.
 
 - `fetchScanCsv()` — export const errorMessage = (error, fallback) => { const detail = detailOf(error); if (error?.respo…
 - `applyFixes()` — Write the ticked findings.
-- `revertRun()`
+
+### `frontend/src/api/metadataFixer.test.js`
+
+node --test frontend/src/api/metadataFixer.test.js applyFixes, revertRun and announceRollback as the app wires them: the real axios instanc…
 
 ### `frontend/src/api/quality.js`
 
@@ -3153,6 +3175,12 @@ useDawShortcuts — keyboard-shortcut binding for the DJ Edit DAW.
 
 - `useDawShortcuts()`
 
+### `frontend/src/components/daw/useOpenTrackRefresh.js`
+
+What the loader takes from a library row -> the editor's name for it (useTrackLoader.js).
+
+- `useOpenTrackRefresh()` — Keeps the open track's file and names up to date when a tool of another view changed them (Smart Re…
+
 ### `frontend/src/components/daw/usePlayheadClock.js`
 
 usePlayheadClock — owns the live playhead store for one DAW instance.
@@ -3643,6 +3671,7 @@ Frontend-wide constants.
 - `CLEAN_TITLES_PREVIEW_ROWS()` — Before/after pairs the "Clean" confirm dialog lists before it writes any title.
 - `RENAME_PREVIEW_ROWS()` — Rows the Smart Rename preview and its result list show before "… and N more".
 - `LIBRARY_TOOL_TIMEOUT_MS()` — Axios timeout for POST /api/tools/rename and /api/tools/batch-comment.
+- `FORMAT_SWAP_ROLLBACK_TIMEOUT_MS()` — Axios timeout for POST /api/library/format-swap/rollback.
 - `ARTIST_DISCOVER_TIMEOUT_MS()` — Axios timeout for GET /api/artists/discover.
 - `ARTIST_SYNC_RUN_TIMEOUT_MS()` — Axios timeout for POST /api/artists/sync/run.
 - `ARTIST_SYNC_STATUS_POLL_MS()` — Poll cadence for GET /api/artists/sync/status while the Artists tab is open.

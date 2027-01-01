@@ -154,12 +154,16 @@
 
 | File | Purpose |
 |------|---------|
+| `frontend/src/api/announceRows.js` | announcedWrites.js with the app's axios calls and the window event. |
+| `frontend/src/api/announcedWrites.js` | Library writes that other views have to hear about (utils/libraryEvents.js): a Name Fixer job, its revert and… |
+| `frontend/src/api/announcedWrites.test.js` | node --test frontend/src/api/announcedWrites.test.js After a Name Fixer job, its revert and a converter rollb… |
 | `frontend/src/api/api.js` | ─── EC2: Runtime detection of Tauri context ─────────────────────────────────── |
 | `frontend/src/api/apiSessionRestart.test.js` | node --test frontend/src/api/apiSessionRestart.test.js The real axios instance of api.js against a small HTTP… |
 | `frontend/src/api/backendRestart.js` | Restart the Python backend and move the UI over to the new process. |
 | `frontend/src/api/backendRestart.test.js` | waitForBackend and the session token: a page opened before the backend runs must send its first calls with th… |
 | `frontend/src/api/baseUrl.js` | Address of the backend: absolute in the Tauri window, '' in a browser (the dev server passes /api on, see vit… |
 | `frontend/src/api/metadataFixer.js` | metadataFixer — HTTP surface of the metadata (artist/title) fixer. |
+| `frontend/src/api/metadataFixer.test.js` | node --test frontend/src/api/metadataFixer.test.js applyFixes, revertRun and announceRollback as the app wire… |
 | `frontend/src/api/quality.js` | Quality audit A-D — `/api/quality/*` (app/quality_audit/routes.py). |
 | `frontend/src/api/qualityPages.js` | Offset paging for GET /api/quality/report: the route serves at most PAGE_MAX rows per request and answers 422… |
 | `frontend/src/api/qualityPages.test.js` | fetchRowPages: the quality view's "Show more" grew one request's `limit` past the route's PAGE_MAX = 2000 and… |
@@ -225,6 +229,7 @@
 | `frontend/src/components/daw/useDawKeyhandlers.js` | useDawKeyhandlers — Pure key-event handlers for the DJ Edit DAW. |
 | `frontend/src/components/daw/useDawProject.js` | useDawProject — Project persistence hook for the DJ Edit DAW Owns: • File input ref used by the hidden <input… |
 | `frontend/src/components/daw/useDawShortcuts.js` | useDawShortcuts — keyboard-shortcut binding for the DJ Edit DAW. |
+| `frontend/src/components/daw/useOpenTrackRefresh.js` | What the loader takes from a library row -> the editor's name for it (useTrackLoader.js). |
 | `frontend/src/components/daw/usePlayheadClock.js` | usePlayheadClock — owns the live playhead store for one DAW instance. |
 | `frontend/src/components/daw/useTrackLoader.js` | useTrackLoader — Effect hook that hydrates DAW state when activeTrack changes. |
 | `frontend/src/components/daw/useUnsavedGuard.js` | useUnsavedGuard — asks before unsaved edits are replaced by another track or project. |
