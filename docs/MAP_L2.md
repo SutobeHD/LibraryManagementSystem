@@ -3310,6 +3310,10 @@ What a failed GET /api/phrase/batch/status means for the poll loop of usePhraseB
 
 node --test frontend/src/components/phraseBatchPoll.test.js Which failed status request ends the poll of a phrase batch.
 
+### `frontend/src/components/playlistTrackDrag.test.js`
+
+Dragging a track row onto the playlist tree: the real PlaylistBrowser and TrackTable, rendered once on the server, their drag handlers call…
+
 ### `frontend/src/components/shared/contextMenuModel.js`
 
 Pure helpers of the app-wide context-menu system (no React, no DOM globals at import),
@@ -4163,6 +4167,14 @@ theme — UI skin selection (per device, localStorage).
 - `getStoredTheme()`
 - `applyTheme()`
 - `setTheme()`
+
+### `frontend/src/utils/trackDrag.js`
+
+What a track row dragged onto the playlist tree may do.
+
+- `TRACK_DRAG_TYPE()` — What a track row dragged onto the playlist tree may do.
+- `offerTrack()` — export const isTrackDrag = (dataTransfer) => Array.from(dataTransfer?.types ??
+- `trackDroppedOn()` — export const trackOverNode = (e, node) => { e.stopPropagation(); if (!takesTracks(node)) { e.dataTr…
 
 ### `frontend/src/utils/trackRefresh.js`
 
