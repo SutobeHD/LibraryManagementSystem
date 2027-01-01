@@ -9,7 +9,6 @@ the answer has to show that, the frontend tells the user.
 from __future__ import annotations
 
 import asyncio
-import re
 import time
 from pathlib import Path
 from types import SimpleNamespace

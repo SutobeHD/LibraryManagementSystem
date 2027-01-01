@@ -8338,7 +8338,7 @@ Tests for app/playcount_sync.py — USB <-> PC play-count sync engine.
 - `test_live_list_inside_a_new_folder()`
 - `test_xml_keeps_order()`
 - `test_xml_double_shows_as_a_shorter_list()`
-- `test_xml_folder_copy_gets_distinct_ids()` — XML ids are ``pl_<ms>``; Python's clock on Windows moves in steps of 15.6 ms.
+- `test_xml_folder_copy_gets_distinct_ids()` — XML ids start at ``pl_<ms>``; here every create call falls into one clock step.
 
 ### `tests/test_playlist_entry_actions.py`
 
