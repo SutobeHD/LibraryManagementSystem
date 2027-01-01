@@ -1,0 +1,193 @@
+// Beatgrid edits of the Track-Editor page, pure. Beats are those of `/api/track-edits`:
+// `{ time_ms, bpm_x100, beat }`, by time. Every edit answers `{ items }` or `{ error }`; an
+// edit that changes nothing answers the list it got. Times are always computed from one
+// anchor, never added up. The limits are those of app/track_edits/model.py: a grid made
+// here is never refused.
+
+import { lastPosition } from './cueModel.js';
+
+const BEATS_PER_BAR = 4;
+const MAX_BEATS = 100_000;
+const MIN_BPM_X100 = 1000;
+const MAX_BPM_X100 = 65_535;
+// Milliseconds per beat at a tempo of 0.01 BPM.
+const MS_X100 = 6_000_000;
+
+export const SEVERAL_TEMPOS = 'This track has more than one tempo';
+const NO_GRID = 'This track has no beatgrid';
+const BAD_BPM = 'The BPM must be between 10 and 655.35';
+
+export const formatBpm = (bpmX100) => (bpmX100 / 100).toFixed(2);
+
+/** "128.03" or "128,03" -> 12803, null for anything else. */
+export function parseBpm(text) {
+    const hit = /^(\d{1,3})(?:[.,](\d*))?$/.exec(String(text).trim());
+    // `e2` and not `* 100`: 1.005 * 100 is below 100.5.
+    return hit ? Math.round(Number(`${hit[1]}.${hit[2] || 0}e2`)) : null;
+}
+
+const FIELDS = ['time_ms', 'bpm_x100', 'beat'];
+
+export function sameGrid(a, b) {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    return a.every((beat, i) => FIELDS.every((f) => beat[f] === b[i][f]));
+}
+
+/** Short form for the browser's storage, which holds 5 MB for the whole app. */
+export const packGrid = (beats) => beats.flatMap((b) => FIELDS.map((f) => b[f]));
+
+export function unpackGrid(packed) {
+    if (!packed.every(Number.isInteger) || packed.length % FIELDS.length)
+        throw new Error('no beatgrid');
+    return Array.from({ length: packed.length / FIELDS.length }, (_, i) =>
+        Object.fromEntries(FIELDS.map((f, k) => [f, packed[i * FIELDS.length + k]]))
+    );
+}
+
+/**
+ * Last position (ms) a beat may have. `decodedS` is the length of the sound, which the
+ * library's own (`durationS`, whole seconds) may miss or not know (0).
+ */
+export function gridEnd(durationS, decodedS) {
+    if (!(decodedS > 0)) return durationS > 0 ? Math.round(durationS * 1000) : 0;
+    return Math.min(Math.ceil(decodedS * 1000) - 1, lastPosition(durationS));
+}
+
+/** The one tempo (x100) of the grid; null without a grid or with several tempos. */
+export function tempoOf(beats) {
+    const tempo = beats?.[0]?.bpm_x100;
+    return tempo && beats.every((b) => b.bpm_x100 === tempo) ? tempo : null;
+}
+
+/** Index of the last beat at or before `ms`, -1 before the first. */
+function beatBefore(beats, ms) {
+    let low = 0;
+    let high = beats.length;
+    while (low < high) {
+        const mid = (low + high) >> 1;
+        if (beats[mid].time_ms <= ms) low = mid + 1;
+        else high = mid;
+    }
+    return low - 1;
+}
+
+/** Tempo (x100) at `ms`, 0 without a grid. */
+export const bpmAt = (beats, ms) =>
+    beats?.length ? beats[Math.max(0, beatBefore(beats, ms))].bpm_x100 : 0;
+
+const isSound = (b) =>
+    b.bpm_x100 > 0 &&
+    b.bpm_x100 <= MAX_BPM_X100 &&
+    b.beat >= 1 &&
+    b.beat <= BEATS_PER_BAR &&
+    b.time_ms >= 0;
+
+/** Rekordbox may store beats the server only takes unchanged: they stay out of an edit. */
+function sound(beats) {
+    const out = [];
+    for (const b of beats)
+        if (isSound(b) && !(out.length && b.time_ms <= out.at(-1).time_ms)) out.push(b);
+    return out.length === beats.length ? beats : out;
+}
+
+const stepOf = (beat) => MS_X100 / beat.bpm_x100;
+
+/** Beats the wave shows from entry `i` up to the next one: it fills gaps (beatGrid.js). */
+function shownFrom(beats, i) {
+    const next = beats[i + 1];
+    if (!next) return Infinity;
+    return Math.max(1, Math.ceil((next.time_ms - beats[i].time_ms) / stepOf(beats[i]) - 0.5));
+}
+
+/** The shown beat next to `ms`: `{ index, k, ms }`, `k` beats behind entry `index`. */
+function nearest(beats, ms) {
+    const index = Math.max(0, beatBefore(beats, ms));
+    const { time_ms } = beats[index];
+    const step = stepOf(beats[index]);
+    const k = Math.min(Math.max(0, Math.round((ms - time_ms) / step)), shownFrom(beats, index) - 1);
+    const at = time_ms + k * step;
+    const next = beats[index + 1];
+    return next && next.time_ms - ms < Math.abs(ms - at)
+        ? { index: index + 1, k: 0, ms: next.time_ms }
+        : { index, k, ms: at };
+}
+
+/** `n` beats behind beat number `beat`; `n` may be negative. */
+const countOn = (beat, n) =>
+    ((((beat - 1 + n) % BEATS_PER_BAR) + BEATS_PER_BAR) % BEATS_PER_BAR) + 1;
+
+// Moved grid -> the one it was made from and how far it is from there. A beat pushed out
+// of the track comes back with the way back, over any number of moves.
+const origins = new WeakMap();
+
+/** Moves all beats by `ms`; those outside of 0 and `endMs` are left out. */
+export function shiftGrid(beats, ms, endMs) {
+    const { full, by } = origins.get(beats) || { full: beats, by: 0 };
+    const total = by + Math.round(ms);
+    if (total === by) return { items: beats };
+    if (!total) return { items: full };
+    const items = sound(full)
+        .map((b) => ({ ...b, time_ms: b.time_ms + total }))
+        .filter((b) => b.time_ms >= 0 && b.time_ms <= endMs);
+    if (!items.length) return { items: beats };
+    origins.set(items, { full, by: total });
+    return { items };
+}
+
+/** The beat next to `ms` moves there and takes all others with it. */
+export function gridToPosition(beats, ms, endMs) {
+    const list = sound(beats);
+    if (!list.length) return { error: NO_GRID };
+    return shiftGrid(beats, ms - nearest(list, ms).ms, endMs);
+}
+
+/** The beat next to `ms` becomes the 1, all others count from there. */
+export function firstBeatAt(beats, ms) {
+    const list = sound(beats);
+    if (!list.length) return { error: NO_GRID };
+    const { index, k } = nearest(list, ms);
+    const places = [0];
+    for (let i = 0; i < list.length - 1; i++) places.push(places[i] + shownFrom(list, i));
+    const one = places[index] + k;
+    const items = list.map((b, i) => ({ ...b, beat: countOn(1, places[i] - one) }));
+    return { items: sameGrid(items, beats) ? beats : items };
+}
+
+/** An even grid through the whole track with beat number `beat` at `ms`. */
+function evenGrid(bpmX100, ms, beat, endMs) {
+    if (!(bpmX100 >= MIN_BPM_X100 && bpmX100 <= MAX_BPM_X100)) return { error: BAD_BPM };
+    const step = MS_X100 / bpmX100;
+    const from = -Math.floor(ms / step);
+    const count = Math.floor((endMs - ms) / step) - from + 1;
+    if (count > MAX_BEATS) return { error: 'This track is too long for a grid of this BPM' };
+    if (!(count > 0)) return { error: 'The length of this track is not known yet' };
+    const items = Array.from({ length: count }, (_, i) => ({
+        // `+ 0`: no negative zero.
+        time_ms: Math.round(ms + (from + i) * step) + 0,
+        bpm_x100: bpmX100,
+        beat: countOn(beat, from + i),
+    }));
+    return { items };
+}
+
+/** Another tempo for a grid of one tempo; the beat next to `ms` stays where it is. */
+export function setGridBpm(beats, bpmX100, ms, endMs) {
+    const tempo = tempoOf(beats);
+    if (!beats.length) return { error: NO_GRID };
+    if (!tempo) return { error: SEVERAL_TEMPOS };
+    if (bpmX100 === tempo) return { items: beats };
+    const list = sound(beats);
+    if (!list.length) return { error: NO_GRID };
+    const anchor = nearest(list, ms);
+    const beat = countOn(list[anchor.index].beat, anchor.k);
+    return evenGrid(bpmX100, anchor.ms, beat, endMs);
+}
+
+/** Twice or half (`factor` 2 / 0.5) the tempo. */
+export function scaleGridBpm(beats, factor, ms, endMs) {
+    return setGridBpm(beats, Math.round((tempoOf(beats) ?? 0) * factor), ms, endMs);
+}
+
+/** A grid for a track without one: the 1 at `ms`. */
+export const newGrid = (bpmX100, ms, endMs) => evenGrid(bpmX100, Math.round(ms), 1, endMs);

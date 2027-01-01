@@ -1,0 +1,224 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { expandBeatGrid } from '../../audio/beatGrid.js';
+import { gridEntries } from './editorModel.js';
+import { createGridHold } from './gridHold.js';
+import {
+    SEVERAL_TEMPOS,
+    bpmAt,
+    firstBeatAt,
+    formatBpm,
+    gridEnd,
+    gridToPosition,
+    newGrid,
+    packGrid,
+    parseBpm,
+    sameGrid,
+    scaleGridBpm,
+    setGridBpm,
+    shiftGrid,
+    tempoOf,
+    unpackGrid,
+} from './gridModel.js';
+
+const END = 600_000;
+const even = (bpm, first, count, beat = 1) =>
+    Array.from({ length: count }, (_, i) => ({
+        time_ms: Math.round(first + (i * 60_000) / bpm),
+        bpm_x100: Math.round(bpm * 100),
+        beat: ((beat - 1 + i) % 4) + 1,
+    }));
+const times = (beats) => beats.map((b) => b.time_ms);
+const counts = (beats) => beats.map((b) => b.beat).join('');
+
+const GRID = even(120, 5, 16);
+// 120 BPM, then 100 BPM from 4005 ms on.
+const TWO = [...even(120, 5, 8), ...even(100, 4005, 8)];
+
+test('grid: BPM texts with point and comma', () => {
+    assert.equal(parseBpm('128,5'), 12850);
+    assert.equal(parseBpm(' 128.03 '), 12803);
+    assert.equal(parseBpm('128.'), 12800);
+    assert.equal(parseBpm('1.005'), 101);
+    for (const bad of ['', 'abc', '-5', '1e3', '12.3.4', '1234', null])
+        assert.equal(parseBpm(bad), null);
+    assert.equal(formatBpm(12850), '128.50');
+});
+
+test('grid: a shift moves every beat and nothing else', () => {
+    const { items } = shiftGrid(GRID, 10, END);
+    assert.deepEqual(
+        times(items),
+        times(GRID).map((t) => t + 10)
+    );
+    assert.equal(counts(items), counts(GRID));
+    assert.equal(times(GRID)[0], 5);
+    assert.equal(shiftGrid(GRID, 0, END).items, GRID);
+    assert.deepEqual(
+        times(shiftGrid(TWO, -3, END).items),
+        times(TWO).map((t) => t - 3)
+    );
+});
+
+test('grid: a shift below 0 keeps the count, and the way back restores the start', () => {
+    let now = GRID;
+    for (let i = 0; i < 60; i++) now = shiftGrid(now, -10, END).items;
+    // 600 ms to the left: the beats of 5 and 505 ms are out, the 3 comes first.
+    assert.equal(now.length, 14);
+    assert.deepEqual(now[0], { time_ms: 405, bpm_x100: 12000, beat: 3 });
+    for (let i = 0; i < 60; i++) now = shiftGrid(now, 10, END).items;
+    assert.equal(now, GRID);
+    // The other end.
+    const long = shiftGrid(GRID, 1000, 7600).items;
+    assert.equal(long.at(-1).time_ms, 7505);
+    assert.equal(long.length, 14);
+    assert.equal(shiftGrid(long, -1000, 7600).items, GRID);
+    // Never an empty grid.
+    assert.equal(shiftGrid(GRID, -9000, END).items, GRID);
+});
+
+test('grid: the nearest beat goes to the playhead and takes the others along', () => {
+    const { items } = gridToPosition(GRID, 1100, END);
+    assert.equal(items[2].time_ms, 1100);
+    assert.deepEqual(
+        times(items),
+        times(GRID).map((t) => t + 95)
+    );
+    // The beat of 1505 ms goes back by 205, the first one leaves the track.
+    assert.equal(times(gridToPosition(GRID, 1300, END).items)[2], 1300);
+    assert.deepEqual(times(gridToPosition(TWO, 4700.4, END).items)[9], 4700);
+    // Behind the last entry the wave shows further beats: 8005 is one of them.
+    assert.equal(gridToPosition(GRID, 8025, END).items[0].time_ms, 25);
+    assert.equal(gridToPosition(GRID, 1005, END).items, GRID);
+    assert.ok(gridToPosition([], 5, END).error);
+});
+
+test('grid: "this beat is 1" counts in fours both ways and keeps the times', () => {
+    const { items } = firstBeatAt(GRID, 1490);
+    assert.equal(counts(items), '2341234123412341');
+    assert.deepEqual(times(items), times(GRID));
+    assert.equal(counts(firstBeatAt(TWO, 4600).items), '4123412341234123');
+    assert.equal(firstBeatAt(GRID, 5).items, GRID);
+    // One entry per tempo: the count goes by the beats shown between them.
+    const sparse = [GRID[0], { time_ms: 3005, bpm_x100: 6000, beat: 3 }];
+    assert.equal(counts(firstBeatAt(sparse, 500).items), '42');
+    const shown = (beats) => expandBeatGrid(gridEntries({ state: 'ok', items: beats }), 8);
+    const one = shown(firstBeatAt(sparse, 500).items);
+    assert.equal(one.map((b) => b.beat).join(''), '41234123412'.slice(0, one.length));
+});
+
+test('grid: another tempo turns around the beat at the playhead', () => {
+    const { items } = setGridBpm(GRID, 12500, 2000, 8000);
+    const kept = items.find((b) => b.time_ms === 2005);
+    assert.deepEqual(kept, { time_ms: 2005, bpm_x100: 12500, beat: 1 });
+    assert.equal(items[0].time_ms, 85);
+    assert.equal(items[0].beat, 1);
+    assert.equal(items.at(-1).time_ms, 7765);
+    assert.ok(items.every((b) => b.bpm_x100 === 12500));
+    assert.equal(setGridBpm(GRID, 12000, 2000, END).items, GRID);
+    for (const bad of [0, 999, 65536, NaN, null]) assert.ok(setGridBpm(GRID, bad, 0, END).error);
+});
+
+test('grid: no drift over ten minutes at 128.03 BPM', () => {
+    const { items } = newGrid(12803, 300_000, END);
+    const one = items.findIndex((b) => b.time_ms === 300_000);
+    items.forEach((b, i) => {
+        const exact = 300_000 + ((i - one) * 60_000) / 128.03;
+        assert.ok(Math.abs(b.time_ms - exact) < 1, `beat ${i}: ${b.time_ms} / ${exact}`);
+        if (i) assert.equal(b.beat, (items[i - 1].beat % 4) + 1);
+    });
+    assert.equal(items[one].beat, 1);
+    assert.ok(items[0].time_ms >= 0 && items[0].time_ms < 469);
+    assert.ok(END - items.at(-1).time_ms < 469);
+});
+
+test('grid: twice and half, back at the same playhead', () => {
+    const full = newGrid(12800, 1000, END).items;
+    const twice = scaleGridBpm(full, 2, 1000, END).items;
+    assert.equal(tempoOf(twice), 25600);
+    assert.ok(Math.abs(twice.length - full.length * 2) <= 1);
+    assert.deepEqual(scaleGridBpm(twice, 0.5, 1000, END).items, full);
+    assert.equal(tempoOf(scaleGridBpm(newGrid(12803, 0, END).items, 0.5, 0, END).items), 6402);
+    assert.ok(scaleGridBpm(newGrid(40000, 0, END).items, 2, 0, END).error);
+    // A list of a hundred thousand beats is the most the server takes.
+    assert.ok(newGrid(65535, 0, 3 * 3600 * 1000).error);
+});
+
+test('grid: several tempos can be moved and counted, not given one tempo', () => {
+    assert.equal(tempoOf(TWO), null);
+    assert.equal(tempoOf(GRID), 12000);
+    assert.equal(tempoOf([]), null);
+    assert.deepEqual(setGridBpm(TWO, 12000, 0, END), { error: SEVERAL_TEMPOS });
+    assert.deepEqual(scaleGridBpm(TWO, 2, 0, END), { error: SEVERAL_TEMPOS });
+    assert.deepEqual(
+        [0, 3999, 4005, 99_999].map((ms) => bpmAt(TWO, ms)),
+        [12000, 12000, 10000, 10000]
+    );
+    assert.equal(bpmAt([], 5), 0);
+});
+
+test('grid: beats only Rekordbox may keep are left out of an edit', () => {
+    const odd = [
+        { time_ms: 5, bpm_x100: 0, beat: 1 },
+        ...GRID.slice(1, 4),
+        { ...GRID[3], beat: 1 },
+        { time_ms: 2005, bpm_x100: 12000, beat: 0 },
+    ];
+    assert.deepEqual(shiftGrid(odd, 1, END).items, shiftGrid(GRID.slice(1, 4), 1, END).items);
+    assert.equal(shiftGrid(shiftGrid(odd, 1, END).items, -1, END).items, odd);
+});
+
+test('grid: the last beat ends with the track', () => {
+    assert.equal(gridEnd(200, 200.7), 200_699);
+    assert.equal(gridEnd(0, 200.7), 200_699);
+    assert.equal(gridEnd(200, 0), 200_000);
+    assert.equal(gridEnd(0, 0), 0);
+    // The server takes one second more than the length of the library.
+    assert.equal(gridEnd(200, 300), 201_000);
+    assert.ok(newGrid(12000, 0, 0).items.length === 1);
+});
+
+test('grid: the short form for the storage is the same grid', () => {
+    assert.ok(sameGrid(unpackGrid(JSON.parse(JSON.stringify(packGrid(TWO)))), TWO));
+    assert.ok(!sameGrid(TWO, GRID));
+    assert.throws(() => unpackGrid([1, 2]));
+    assert.throws(() => unpackGrid([1, 2, null]));
+});
+
+test('grid: a held button is one edit, made on letting go', () => {
+    const shown = [];
+    const edits = [];
+    let now = GRID;
+    const change = (edit) => {
+        now = edit(now).items;
+        edits.push(now);
+    };
+    const hold = createGridHold((preview) => shown.push(preview?.items ?? null));
+    const step = (ms, key = 'a') => hold.step({ key, items: now, ms, endMs: END, change });
+    for (let i = 0; i < 3; i++) step(-10);
+    assert.equal(edits.length, 0);
+    assert.deepEqual(
+        shown.map((items) => items[0].time_ms),
+        [495, 485, 475]
+    );
+    hold.release();
+    assert.equal(edits.length, 1);
+    assert.equal(shown.at(-1), null);
+    assert.equal(now[0].time_ms, 475);
+    hold.release();
+    assert.equal(edits.length, 1);
+    // There and back is no edit.
+    step(10);
+    step(-10);
+    hold.release();
+    assert.equal(edits.length, 1);
+    // Another track ends the hold of the one before.
+    step(1, 'a');
+    step(1, 'b');
+    assert.equal(edits.length, 2);
+    // Changed by somebody else meanwhile: theirs stays.
+    now = TWO;
+    hold.release();
+    assert.equal(now, TWO);
+});
