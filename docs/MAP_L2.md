@@ -990,7 +990,7 @@ Library-wide audio format conversion engine.
 - `  FormatSwapEngine.execute()` — Run the batch.
 - `  FormatSwapEngine.export_copies()` — Copy/convert scope tracks into ``dest_dir`` — read-only wrt the
 - `  FormatSwapEngine.rollback()` — Undo one batch, track by track, from its manifest.
-- `  FormatSwapEngine.list_manifests()`
+- `  FormatSwapEngine.list_manifests()` — Every batch, newest first, with its rollback state and snapshot size.
 
 ### `app/library_source.py`
 
@@ -1260,7 +1260,7 @@ Log redaction helpers — scrub absolute paths from log lines + tracebacks.
 - `format_swap_picker_mytags()` — MyTag list with track counts.
 - `format_swap_picker_subset_counts()` — Cheap pre-dry-run count + total source MB for a library subset.
 - `get_lib_status()` — State of the open library.
-- `get_library_quality_stats()` — Lossless/lossy track counts of the loaded library, by file extension.
+- `get_library_quality_stats()` — Lossless/lossy track counts of the loaded library.
 - `set_lib_mode()` — Switch between master.db and the XML library and load it (XML: ``rekordbox.xml``).
 - `sync_lib()` — Persist the in-memory library.
 - `LoadLibReq`
@@ -1563,6 +1563,7 @@ Lossy origins: what a converted file was before the conversion.
 - `worst()` — The lossy step that limits the audio: lowest tier, then lowest bitrate.
 - `audio_digest()` — Identity of the audio in ``path``, tags left out; None when it cannot be read.
 - `of_file()` — The lossy origin a copy of ``path``'s audio inherits; None when it has none.
+- `lowest_kbps()` — The lowest bitrate among ``path``'s lossy steps: more is wasted on a new encode.
 - `record()` — Remember ``origin`` for the file just written to ``path`` (None: it has none).
 - `forget()` — Drop the record of a file that was deleted (rollback).
 - `settle()` — The scan's word on one file: verify its record, or write it from ``source``.
@@ -1577,6 +1578,9 @@ File-side inputs of the quality audit: ffprobe facts, the lossy original, the PC
 - `tool_failed()` — True when ffprobe / ffmpeg did not run to its own end (see _TOOL_FAILURE_RC).
 - `is_tool_error()` — True for a probe error that says nothing about the file (tool missing / not started).
 - `is_lossless_codec()`
+- `mp4_audio_format()` — Sample entry of an MP4's first audio track ("mp4a", "alac"); None when unreadable.
+- `find_chunk()` — (start, length) of the chunk ``wanted`` in an AIFF (">") or WAV ("<") file.
+- `is_lossy_file()` — Whether ``path`` holds lossy audio; None for an extension that is no known audio.
 - `ProbeInfo` — ffprobe facts of the first audio stream (None = unknown).
 - `  ProbeInfo.to_dict()`
 - `  ProbeInfo.from_dict()`
@@ -3235,6 +3239,16 @@ useEditorRegions - Region/palette/marker/zoom/snap/grid handlers.
 
 - `useEditorRegions()`
 
+### `frontend/src/components/format-swap/batchList.js`
+
+Text of the "Rollback prior batch" list (GET /api/library/format-swap/manifests).
+
+- `batchLabel()` — export const canRollBack = (batch) => batch.status !== 'rolled_back'; const stateText = (batch) => …
+
+### `frontend/src/components/format-swap/batchList.test.js`
+
+node:test — `node --test frontend/src/components/format-swap/batchList.test.js`
+
 ### `frontend/src/components/format-swap/exportCopies.js`
 
 Texts of the export-copies section (format converter, "Advanced").
@@ -3268,7 +3282,7 @@ node:test: `node --test frontend/src/components/format-swap/fileTypeRepair.test.
 
 The one toast for a format-swap rollback result (POST /api/library/format-swap/rollback).
 
-- `rollbackToast()` — @param {object} data rollback summary from the backend @returns {{ kind: 'success' | 'error', messa…
+- `rollbackToast()` — @param {object} data rollback summary from the backend @returns {{ kind: 'success' | 'info' | 'erro…
 
 ### `frontend/src/components/format-swap/rollbackCopy.test.js`
 
@@ -4873,7 +4887,7 @@ Regression tests for the analysis pipeline.
 - `test_pssi_phrase_id_helper_defaults_to_intro()`
 - `test_pqt2_compact_format()`
 - `test_e2e_full_analysis_synth()`
-- `test_e2e_quick_analysis_faster()`
+- `test_e2e_quick_analysis_does_less_work()` — The quick pass runs beats and key once each and none of the full-only stages.
 - `test_e2e_cache_hit()`
 - `test_cue_toggles_via_kwargs()` — Per-call override disables hot cues + memory cues.
 - `test_cue_toggles_via_settings()` — Setting RB_ANALYSIS_AUTO_HOT_CUES=0 disables hot cues globally.
@@ -6489,7 +6503,7 @@ Perf contracts of `app/database.py`: cached settings read + coalesced XML saves.
 - `  TestXmlBytes.test_output_matches_pre_change_implementation()`
 - `  TestXmlBytes.test_coalesced_equals_save_after_every_mutation()`
 - `TestCoalescedSave`
-- `  TestCoalescedSave.test_hundred_mutations_write_at_most_twice()`
+- `  TestCoalescedSave.test_hundred_mutations_are_one_write()`
 - `  TestCoalescedSave.test_explicit_save_writes_immediately()`
 - `  TestCoalescedSave.test_reading_xml_path_flushes()`
 - `  TestCoalescedSave.test_facade_xml_path_flushes()`
@@ -6692,7 +6706,7 @@ Duplicate finder: O(n) digest grouping, scan worker count + e2e scan, location i
 
 - `test_grouping_equals_legacy_on_mixed_input()`
 - `test_grouping_equals_legacy_on_5k_digests()`
-- `test_digest_grouping_is_linear_on_5k_paths()`
+- `test_digest_grouping_is_linear()`
 - `test_worker_count_bounds()`
 - `test_run_duplicate_scan_end_to_end_real_decode()` — Real ffmpeg decode on the scan's thread pool, grouping + enrichment.
 - `test_scan_rates_a_converted_file_by_what_it_was_made_from()` — The library's lossy origins reach the pick of a group's best copy.
@@ -7406,6 +7420,23 @@ Tests for app.library_format_swap.
 - `  TestSnapshotOnlyWhenSomethingConverts.test_converting_batch_snapshots_before_the_first_rename()`
 - `  TestSnapshotOnlyWhenSomethingConverts.test_failed_snapshot_stops_the_batch_before_any_rename()`
 - `  TestSnapshotOnlyWhenSomethingConverts.test_snapshot_readme_says_how_to_get_the_originals_back()`
+- `TestBatchState` — list_manifests: what became of each batch, and what its snapshot takes on disk.
+- `  TestBatchState.test_open_then_rolled_back_and_the_snapshot_stays()`
+- `  TestBatchState.test_the_mark_outlives_the_files()`
+- `  TestBatchState.test_original_deleted_by_hand_is_open_and_said()`
+- `  TestBatchState.test_converted_file_that_could_not_be_deleted_keeps_it_open()`
+- `  TestBatchState.test_refused_row_write_keeps_it_open()`
+- `  TestBatchState.test_refused_row_write_with_an_edited_file_stays_open_and_can_be_finished()`
+- `  TestBatchState.test_file_edited_while_its_row_waits_is_kept_and_the_row_goes_back()` — The row still names the converted file after a refused row write, so the next
+- `  TestBatchState.test_edited_file_that_could_not_be_deleted_goes_on_the_next_rollback()`
+- `  TestBatchState.test_unmarked_batch_beside_a_file_of_another_size_goes_by_the_row()` — A rollback before the marks: finished with a new file at the converted name, or
+- `  TestBatchState.test_unmarked_batch_whose_track_was_converted_again_is_rolled_back()`
+- `  TestBatchState.test_leftover_stays_open_when_its_original_was_converted_again()`
+- `  TestBatchState.test_leftover_of_a_later_batch_is_not_the_first_ones()`
+- `  TestBatchState.test_the_route_asks_the_loaded_library()`
+- `  TestBatchState.test_partly_rolled_back_and_a_track_the_batch_undid()`
+- `  TestBatchState.test_damaged_entries_do_not_break_the_list()`
+- `  TestBatchState.test_unwritable_manifest_does_not_fail_the_rollback()`
 - `TestLossyOrigin` — The batch remembers what a file was made from; the quality tiers read it.
 - `  TestLossyOrigin.test_batch_records_the_origin_and_rollback_drops_it()`
 - `  TestLossyOrigin.test_lossless_source_records_none()`
@@ -7485,7 +7516,7 @@ Tests for scripts/library_measure_audio.py: resume key / skip logic, error rows,
 
 ### `tests/test_library_quality_stats.py`
 
-GET /api/library/quality-stats — lossless/lossy counts by file extension (B16).
+GET /api/library/quality-stats — lossless/lossy counts (B16; MP4 codecs: test_lossy_by_codec).
 
 - `facade()`
 - `test_counts_by_extension_without_auth()`
@@ -7703,6 +7734,27 @@ Unit tests for `app.logging_utils.RedactingFormatter`.
 - `test_uvicorn_error_traceback_is_scrubbed()`
 - `test_uvicorn_log_config_is_a_valid_dict_config()`
 - `test_sidecar_entry_point_passes_the_log_config()`
+
+### `tests/test_lossy_by_codec.py`
+
+Lossy or lossless is decided by the codec in the file, and an encode never goes above
+
+- `test_mp4_is_decided_by_its_codec()`
+- `test_unreadable_mp4_counts_as_lossy()`
+- `test_wav_is_decided_by_its_format_tag()`
+- `test_mp3_named_wav_is_lossy_and_an_unreadable_wav_is_not()`
+- `test_ogg_is_decided_by_its_first_packet()`
+- `test_other_extensions_need_no_file()`
+- `mixed()` — AAC and ALAC in both MP4 extensions, a FLAC, an MP3 and a text file.
+- `test_library_subsets_go_by_the_codec()`
+- `test_quality_stats_go_by_the_codec()`
+- `test_real_aac_keeps_its_rate_and_alac_gets_320()`
+- `test_real_mp3_128_stays_128_through_a_lossless_file()`
+- `test_real_wav_and_ogg_go_by_the_codec_inside()`
+- `test_real_mp3_above_its_recorded_origin_is_capped_by_the_origin()`
+- `test_real_requested_rate_is_capped_by_the_origin_too()`
+- `test_real_export_copy_of_a_converted_file_is_capped()`
+- `test_real_file_without_a_known_origin_gets_320()`
 
 ### `tests/test_main_route_table.py`
 
@@ -9500,6 +9552,14 @@ Tag writes keep an exact copy first, rewrite atomically and respect the size cap
 - `test_restore_refuses_a_damaged_copy()`
 - `test_restore_without_a_copy_is_a_no_op()`
 
+### `tests/test_thread_connection_path.py`
+
+A cached per-thread SQLite connection belongs to the file it was opened on.
+
+- `worker()` — One thread that lives for the whole test, like a pooled request worker.
+- `test_a_surviving_thread_follows_the_database_path()`
+- `test_an_unchanged_path_keeps_the_connection()`
+
 ### `tests/test_timeline_render.py`
 
 MP3/FLAC exports of the Studio follow the timeline, and no export replaces a file.
@@ -10342,7 +10402,7 @@ USB actions only touch the stick the user picked, never the one that got its old
 - `test_reset_does_not_trust_a_cached_scan()` — Sticks swapped within the 3 s the scan is cached.
 - `test_rescan_does_not_take_over_a_scan_that_was_already_running()`
 - `test_a_probe_that_times_out_counts_as_not_connected()`
-- `test_hanging_drives_do_not_hold_up_the_picked_stick()`
+- `test_hanging_drives_do_not_hold_up_the_picked_stick()` — The scan waits for all probes together, not per drive, and leaves the hung ones behind.
 - `test_a_clone_is_not_used_while_the_stored_drive_hangs()` — F holds the picked stick and hangs, E is an image of it and answers.
 - `test_a_profile_save_does_not_move_the_profile_to_a_clone()` — The UI posts the scanned drive with every playlist click: the clone's, here.
 - `test_a_profile_save_takes_the_new_letter_of_the_only_stick()`

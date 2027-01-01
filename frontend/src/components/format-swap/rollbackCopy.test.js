@@ -53,6 +53,25 @@ test('an all-skipped result names no counts', () => {
     });
 });
 
+test('a converted file that was edited and kept is said, the track itself is back', () => {
+    const kept = [{ id: '7', reason: 'a.aiff changed since the batch' }];
+    const got = rollbackToast({ ...ALL_DONE, target_deleted: 0, kept });
+    assert.equal(got.kind, 'info');
+    assert.match(got.message, /^Rolled back: \d+ tracks, \d+ originals restored, 0 converted/);
+    assert.match(got.message, / 1 converted file\(s\) kept: a\.aiff changed since the batch\.$/);
+});
+
+test('a kept file and a skipped track share the one error toast', () => {
+    const got = rollbackToast({
+        ...ALL_DONE,
+        kept: [{ id: '7', reason: 'a.aiff changed since the batch' }],
+        skipped: [{ id: '8', reason: 'row now points at b.wav' }],
+    });
+    assert.equal(got.kind, 'error');
+    assert.match(got.message, /1 converted file\(s\) kept: a\.aiff changed since the batch\. 1 /);
+    assert.match(got.message, /1 track\(s\) not rolled back: row now points at b\.wav\.$/);
+});
+
 test('more than three reasons are cut with a count', () => {
     const skipped = ['a', 'b', 'c', 'd', 'e'].map((n) => ({ id: n, reason: `${n} gone` }));
     const got = rollbackToast({
