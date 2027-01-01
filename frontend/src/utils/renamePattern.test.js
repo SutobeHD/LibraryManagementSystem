@@ -36,6 +36,22 @@ const CASES = [
         'ALeftRight 8A9A',
     ],
     [{ Artist: 'A$$AP', Title: '$& $1' }, '%Artist% - %Title%', 'A$$AP - $& $1'],
+    // A slash at the edge of the artist joins nothing: dropped with the spaces around it.
+    [
+        { Artist: 'Nicolas Julian /', Title: 'Bad Girls' },
+        '%Artist% - %Title%',
+        'Nicolas Julian - Bad Girls',
+    ],
+    [{ Artist: 'X /', Title: 'x' }, '[%Artist%] %Title%', '[X] x'],
+    [{ Artist: 'X/', Title: 'x' }, '[%Artist%] %Title%', '[X] x'],
+    [{ Artist: '/ X', Title: 'x' }, '[%Artist%] %Title%', '[X] x'],
+    [{ Artist: '/ X // ', Title: 'x' }, '[%Artist%] %Title%', '[X] x'],
+    [{ Artist: 'A/B', Title: 'x' }, '[%Artist%] %Title%', '[A-B] x'],
+    [{ Artist: 'A / B', Title: 'x' }, '[%Artist%] %Title%', '[A - B] x'],
+    [{ Artist: 'A/B/', Title: 'x' }, '[%Artist%] %Title%', '[A-B] x'],
+    [{ Artist: ' A ', Title: 'x' }, '[%Artist%] %Title%', '[ A ] x'],
+    [{ Artist: '/', Title: 'x' }, '[%Artist%] %Title%', ''],
+    [{ Artist: ' / ', Title: 'x' }, '[%Artist%] %Title%', ''],
 ];
 
 test('preview names match the backend rename', () => {

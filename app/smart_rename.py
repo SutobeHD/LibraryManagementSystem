@@ -46,15 +46,18 @@ def build_name(track: Mapping[str, Any], pattern: str) -> str:
     Also "" when the pattern asks for an artist or title the track does not have: the old
     file name may be the only place that holds it.
 
-    A slash in the artist joins two names, so it becomes a hyphen; anywhere else it is
-    dropped like every other character Windows refuses.
+    A slash in the artist joins two names, so it becomes a hyphen. At the start or end of
+    the artist it joins nothing and goes, with the spaces around it. Anywhere else a slash
+    is dropped like every other character Windows refuses.
     """
     for field in ("Artist", "Title"):
         value = _ILLEGAL.sub("", str(track.get(field) or ""))
         if f"%{field}%" in pattern and not value.strip():
             return ""
+    # \Z, not $: Python's $ also matches before a final line break, JavaScript's does not.
+    artist = re.sub(r"^ */[ /]*| */[ /]*\Z", "", str(track.get("Artist") or ""))
     name = (
-        pattern.replace("%Artist%", str(track.get("Artist") or "").replace("/", "-"))
+        pattern.replace("%Artist%", artist.replace("/", "-"))
         .replace("%Title%", str(track.get("Title") or ""))
         .replace("%BPM%", _bpm_text(track.get("BPM")))
         .replace("%Key%", str(track.get("Key") or ""))
