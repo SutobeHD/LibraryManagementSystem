@@ -169,7 +169,7 @@
 | `frontend/src/api/sessionRecovery.js` | sessionRecovery — carry on after the backend was restarted from outside the UI. |
 | `frontend/src/api/sessionRecovery.test.js` | node --test frontend/src/api/sessionRecovery.test.js A backend restarted from outside the page must not leave… |
 | `frontend/src/api/sessionToken.js` | Where the session token of the running backend comes from, and what the UI does |
-| `frontend/src/api/trackEdits.js` | Cue and loop edits of the Track-Editor page, kept by the app itself. |
+| `frontend/src/api/trackEdits.js` | Cue, loop and beatgrid edits of the Track-Editor page, kept by the app itself. |
 | `frontend/src/audio/AudioRegion.js` | AudioRegion - Core data structure for non-destructive audio editing Each region represents a reference to a p… |
 | `frontend/src/audio/DawEngine.js` | DawEngine — Web Audio API Playback Engine Manages AudioContext lifecycle, audio loading, and region-based pla… |
 | `frontend/src/audio/DawEngine.test.js` | DawEngine with a fake AudioContext and a clock the test moves by hand. |
@@ -265,20 +265,24 @@
 | `frontend/src/components/trackEditor/earlierEdits.test.js` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/editorKeys.js` | Key matching of the Track-Editor page. |
 | `frontend/src/components/trackEditor/editorModel.js` | Pure helpers of the Track-Editor page: times, list order, grid and status texts. |
-| `frontend/src/components/trackEditor/editorStore.js` | The one save queue and the one undo history of the app: they outlive a track change and |
-| `frontend/src/components/trackEditor/history.js` | Undo / redo of the cue lists, one line per `key` (library and track), kept while the app runs. |
+| `frontend/src/components/trackEditor/editorStore.js` | The save queues (one per part) and the one undo history of the app: they outlive a track change and |
+| `frontend/src/components/trackEditor/gridHold.js` | A held shift button or key: every step shows at once, and only letting go is an edit, so one save and one und… |
+| `frontend/src/components/trackEditor/gridModel.js` | Beatgrid edits of the Track-Editor page, pure. |
+| `frontend/src/components/trackEditor/gridModel.test.js` | *(no module docstring)* |
+| `frontend/src/components/trackEditor/history.js` | Undo / redo, one line per `key` (library and track), kept while the app runs. |
 | `frontend/src/components/trackEditor/loopModel.js` | Loop and beat arithmetic of the Track-Editor page, pure. |
-| `frontend/src/components/trackEditor/lostEdits.js` | Unsaved cue edits of tracks that have left the library: the backend refuses them for |
+| `frontend/src/components/trackEditor/lostEdits.js` | Unsaved edits of tracks that have left the library: the backend refuses them for |
 | `frontend/src/components/trackEditor/lostEdits.test.js` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/markerDrag.js` | Dragging a cue on the wave with the pointer. |
 | `frontend/src/components/trackEditor/openTrackEditor.js` | Window event that opens a track on the Track-Editor page. |
-| `frontend/src/components/trackEditor/saveQueue.js` | Saves the cue lists of the Track-Editor page (`/api/track-edits`), pure: client, storage |
+| `frontend/src/components/trackEditor/saveQueue.js` | Saves one part (cue lists, beatgrids) of the Track-Editor page (`/api/track-edits`), pure: |
 | `frontend/src/components/trackEditor/saveQueue.test.js` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/trackEditor.test.js` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/useCueClicks.js` | Click handlers of the pads and rows: `clicks(id, onClick)`, `id` null for an empty pad. |
-| `frontend/src/components/trackEditor/useCueEditing.js` | What the user does to the cue list of the open track. |
 | `frontend/src/components/trackEditor/useEarlierEdits.js` | The toasts of the mounted page. |
 | `frontend/src/components/trackEditor/useEditedTracks.js` | `edited`: tracks of the open library with a cue edit in this app, a Map of track id to `{ rev, unsaved }`, th… |
+| `frontend/src/components/trackEditor/useEditing.js` | What undo and redo bring back is as old as the step, Rekordbox's own cues are not. |
+| `frontend/src/components/trackEditor/useGridHold.js` | `hold` of gridHold.js and the grid it shows right now (`{ key, items }` or null). |
 | `frontend/src/components/trackEditor/useLostEdits.js` | Every dialog of the page goes through this: never one on top of another. |
 | `frontend/src/components/trackEditor/useTrackEditorKeys.js` | Keyboard of the Track-Editor page. |
 | `frontend/src/components/trackEditor/useTrackEdits.js` | Cues, loops and grid of one track (`GET /api/track-edits/{id}`), asked again every 3 s while the backend stil… |
@@ -466,6 +470,7 @@
 | `frontend/src/components/trackEditor/CuePads.jsx` | Hot cues A-H. |
 | `frontend/src/components/trackEditor/EditorHeader.jsx` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/EditorTrackList.jsx` | *(no module docstring)* |
+| `frontend/src/components/trackEditor/GridBar.jsx` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/LeftTracks.jsx` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/TrackEditorView.jsx` | *(no module docstring)* |
 | `frontend/src/components/trackEditor/TrackWaveform.jsx` | Detail container border; the scrollbar is measured once it is there. |

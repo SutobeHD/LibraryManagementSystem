@@ -16,10 +16,14 @@ const MIN_WIDTH = 520;
 const NO_TRACKS = [];
 const INDENT = '\u00a0\u00a0';
 
-/** Behind the time: the track has cue edits that are only in this app. */
-const EditDot = ({ mark }) => {
-    if (!mark) return null;
-    const text = mark.unsaved ? 'Cue edits not saved yet' : 'Cues edited in this app';
+/** Behind the time: the track has edits of its cues or beatgrid that are only in this app. */
+const EditDot = ({ cues, grid }) => {
+    if (!cues && !grid) return null;
+    const names = [cues && 'Cues', grid && 'Beatgrid'].filter(Boolean).join(' and ');
+    const text =
+        cues?.unsaved || grid?.unsaved
+            ? `${names}: edits not saved yet`
+            : `${names} edited in this app`;
     return (
         <span
             role="img"
@@ -33,8 +37,8 @@ const EditDot = ({ mark }) => {
 /**
  * Track list of the page: the Collection, one playlist, or the list a track was opened
  * from elsewhere (`opened`: `{ tracks, playlistId, serial }`). `libraryKey` is '' until a library
- * is loaded and changes with it. `edited` is the Map of useEditedTracks, `leftRows` are its
- * rows without a track. `active` is false while the page is hidden.
+ * is loaded and changes with it. `edited` and `editedGrids` are the Maps of useEditedTracks,
+ * `leftRows` its rows without a track. `active` is false while the page is hidden.
  */
 const EditorTrackList = ({
     libraryKey,
@@ -44,6 +48,7 @@ const EditorTrackList = ({
     markedId,
     markedRow,
     edited,
+    editedGrids,
     leftRows,
     active,
     onOpen,
@@ -123,10 +128,15 @@ const EditorTrackList = ({
                 id: 'edited',
                 label: '',
                 width: '20px',
-                render: (t) => <EditDot mark={edited.get(editorTrackId(t))} />,
+                render: (t) => (
+                    <EditDot
+                        cues={edited.get(editorTrackId(t))}
+                        grid={editedGrids.get(editorTrackId(t))}
+                    />
+                ),
             },
         ],
-        [edited]
+        [edited, editedGrids]
     );
 
     // Not memoised itself, and the page re-renders on every play / pause.

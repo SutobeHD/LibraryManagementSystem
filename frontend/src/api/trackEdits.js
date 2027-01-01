@@ -1,6 +1,6 @@
 import api from './api';
 
-// Cue and loop edits of the Track-Editor page, kept by the app itself. Nothing here
+// Cue, loop and beatgrid edits of the Track-Editor page, kept by the app itself. Nothing here
 // reaches Rekordbox, an audio file or a USB stick (app/track_edits/routes.py).
 
 const urlOf = (trackId) => `/api/track-edits/${encodeURIComponent(trackId)}`;
@@ -23,10 +23,13 @@ export const fetchStoredCues = async (trackId, config) =>
  */
 export const fetchEditedTracks = async (config) => (await api.get('/api/track-edits', config)).data;
 
-/** What the save queue needs; every call but `library` answers the new cues part. */
-export const cueEditClient = {
+/** What a save queue needs; every call but `library` answers the new state of the part. */
+const clientOf = (part, bodyOf) => ({
     library: async () => editLibraryOf((await api.get('/api/library/status')).data),
-    put: async (trackId, body) => (await api.put(`${urlOf(trackId)}/cues`, body)).data,
+    put: async (trackId, body) => (await api.put(`${urlOf(trackId)}/${part}`, bodyOf(body))).data,
     discard: async (trackId, rev) =>
-        (await api.delete(`${urlOf(trackId)}/cues`, { params: { rev } })).data,
-};
+        (await api.delete(`${urlOf(trackId)}/${part}`, { params: { rev } })).data,
+});
+
+export const cueEditClient = clientOf('cues', (body) => body);
+export const gridEditClient = clientOf('grid', ({ items, ...body }) => ({ ...body, beats: items }));

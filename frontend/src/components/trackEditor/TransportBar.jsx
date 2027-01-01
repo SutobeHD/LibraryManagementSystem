@@ -8,7 +8,7 @@ const BUTTON =
 const PLAIN = 'border-line bg-mx-card text-ink-primary hover:bg-mx-hover';
 const ON = 'border-amber2-dim bg-amber2/15 text-amber2';
 
-const Separator = () => <span className="w-px h-[18px] bg-line-subtle" />;
+export const Separator = () => <span className="w-px h-[18px] bg-line-subtle" />;
 
 // Subscribes on its own: the page does not re-render with the playhead.
 const Clock = ({ playhead, duration }) => {
@@ -33,13 +33,14 @@ const Toggle = ({ on, onClick, title, children }) => (
     </button>
 );
 
-const Action = ({ onClick, title, disabled, children }) => (
+/** The rest of the props goes to the button. */
+export const Action = ({ title, disabled, children, ...handlers }) => (
     <button
         type="button"
         title={title}
         disabled={disabled}
-        onClick={onClick}
         className={`${BUTTON} ${PLAIN} whitespace-nowrap`}
+        {...handlers}
     >
         {children}
     </button>
@@ -121,6 +122,7 @@ const TransportBar = ({
     volume,
     quantize,
     follow,
+    gridOpen,
     zoom,
     canZoomOut,
     canZoomIn,
@@ -130,6 +132,7 @@ const TransportBar = ({
     onVolume,
     onQuantize,
     onFollow,
+    onGrid,
     onZoom,
     locked,
     onMemory,
@@ -195,6 +198,9 @@ const TransportBar = ({
         </Toggle>
         <Toggle on={follow} onClick={onFollow} title="Keep the playhead in view while playing">
             Follow
+        </Toggle>
+        <Toggle on={gridOpen} onClick={onGrid} title="Show the row that edits the beatgrid">
+            Grid
         </Toggle>
         <Separator />
         <button

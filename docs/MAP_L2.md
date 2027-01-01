@@ -2714,7 +2714,7 @@ Where the session token of the running backend comes from, and what the UI does
 
 ### `frontend/src/api/trackEdits.js`
 
-Cue and loop edits of the Track-Editor page, kept by the app itself.
+Cue, loop and beatgrid edits of the Track-Editor page, kept by the app itself.
 
 - `fetchTrackEdits()` — export const editLibraryOf = (status) => status?.loaded ?
 - `fetchEditedTracks()` — export const fetchStoredCues = async (trackId, config) => (await api.get(`${urlOf(trackId)}/cues`, …
@@ -3452,9 +3452,10 @@ Pure helpers of the Track-Editor page: times, list order, grid and status texts.
 - `flattenPlaylists()` — export function refreshRows(rows, library) { const byId = new Map((library || []).map((t) => [edito…
 - `gridNotice()` — export function gridEntries(grid) { if (grid?.state !== 'ok') return []; return (grid.items || []).…
 - `canEditCues()` — export function cueNotice(cues, none) { if (!cues || cues.state === 'loading') return 'Cues loading…
+- `canEditGrid()`
 - `withLocalCues()` — export const isDiscarding = (entry) => entry.op === 'discard' && (entry.status === 'waiting' || ent…
-- `isBaseChanged()` — Rekordbox changed the cues after they were edited here.
-- `editStatus()` — Line in the header: `{ text, tone, detail, action }`.
+- `isBaseChanged()` — export const withLocalGrid = (edits, entry) => withLocal('grid', edits, entry); /** Rekordbox chang…
+- `editStatus()` — function partStatus(part, entry, isOpen) { if (entry?.dirty) { if (entry.status === 'conflict') ret…
 - `editedTracks()` — Stored edits (`rows` of `GET /api/track-edits`) with what the save queue knows better: Map of track…
 - `earlierEdit()` — The stored cue edit of an earlier library entry of the file at `path`, or null: its track has left …
 - `leftBehind()` — Edits whose track is no longer in the library, without those a track of the library has replaced: i…
@@ -3463,17 +3464,43 @@ Pure helpers of the Track-Editor page: times, list order, grid and status texts.
 
 ### `frontend/src/components/trackEditor/editorStore.js`
 
-The one save queue and the one undo history of the app: they outlive a track change and
+The save queues (one per part) and the one undo history of the app: they outlive a track change and
 
 - `editHistory()`
 - `historyKey()`
 - `saveQueue()`
+- `gridQueue()`
+- `editQueues()`
+
+### `frontend/src/components/trackEditor/gridHold.js`
+
+A held shift button or key: every step shows at once, and only letting go is an edit, so one save and one undo step.
+
+- `createGridHold()` — A held shift button or key: every step shows at once, and only letting go is an edit, so one save a…
+
+### `frontend/src/components/trackEditor/gridModel.js`
+
+Beatgrid edits of the Track-Editor page, pure.
+
+- `SEVERAL_TEMPOS()`
+- `formatBpm()`
+- `packGrid()` — export function parseBpm(text) { const hit = /^(\d{1,3})(?:[.,](\d*))?$/.exec(String(text).trim());…
+- `unpackGrid()`
+- `gridEnd()` — Last position (ms) a beat may have.
+- `shiftGrid()` — const countOn = (beat, n) => ((((beat - 1 + n) % BEATS_PER_BAR) + BEATS_PER_BAR) % BEATS_PER_BAR) +…
+- `firstBeatAt()` — export function gridToPosition(beats, ms, endMs) { const list = sound(beats); if (!list.length) ret…
+- `setGridBpm()` — function evenGrid(bpmX100, ms, beat, endMs) { if (!(bpmX100 >= MIN_BPM_X100 && bpmX100 <= MAX_BPM_X…
+- `newGrid()` — export function scaleGridBpm(beats, factor, ms, endMs) { return setGridBpm(beats, Math.round((tempo…
+
+### `frontend/src/components/trackEditor/gridModel.test.js`
+
+*(no module docstring)*
 
 ### `frontend/src/components/trackEditor/history.js`
 
-Undo / redo of the cue lists, one line per `key` (library and track), kept while the app runs.
+Undo / redo, one line per `key` (library and track), kept while the app runs.
 
-- `createHistory()` — Undo / redo of the cue lists, one line per `key` (library and track), kept while the app runs.
+- `createHistory()` — Undo / redo, one line per `key` (library and track), kept while the app runs.
 
 ### `frontend/src/components/trackEditor/loopModel.js`
 
@@ -3493,9 +3520,9 @@ Loop and beat arithmetic of the Track-Editor page, pure.
 
 ### `frontend/src/components/trackEditor/lostEdits.js`
 
-Unsaved cue edits of tracks that have left the library: the backend refuses them for
+Unsaved edits of tracks that have left the library: the backend refuses them for
 
-- `nameOf()` — Unsaved cue edits of tracks that have left the library: the backend refuses them for ever, and the …
+- `nameOf()` — Unsaved edits of tracks that have left the library: the backend refuses them for ever, and the trac…
 - `createLostEdits()` — export function createTurns() { let last = Promise.resolve(); return (ask) => { const turn = last.t…
 
 ### `frontend/src/components/trackEditor/lostEdits.test.js`
@@ -3517,10 +3544,10 @@ Window event that opens a track on the Track-Editor page.
 
 ### `frontend/src/components/trackEditor/saveQueue.js`
 
-Saves the cue lists of the Track-Editor page (`/api/track-edits`), pure: client, storage
+Saves one part (cue lists, beatgrids) of the Track-Editor page (`/api/track-edits`), pure:
 
 - `PASSING()` — No answer at all, or one that says nothing about the edit: a dead session or a backend that is star…
-- `createSaveQueue()`
+- `createSaveQueue()` — The defaults are those of the cue lists.
 
 ### `frontend/src/components/trackEditor/saveQueue.test.js`
 
@@ -3536,12 +3563,6 @@ Click handlers of the pads and rows: `clicks(id, onClick)`, `id` null for an emp
 
 - `useCueClicks()` — Click handlers of the pads and rows: `clicks(id, onClick)`, `id` null for an empty pad.
 
-### `frontend/src/components/trackEditor/useCueEditing.js`
-
-What the user does to the cue list of the open track.
-
-- `useCueEditing()` — What the user does to the cue list of the open track.
-
 ### `frontend/src/components/trackEditor/useEarlierEdits.js`
 
 The toasts of the mounted page.
@@ -3553,6 +3574,18 @@ The toasts of the mounted page.
 `edited`: tracks of the open library with a cue edit in this app, a Map of track id to `{ rev, unsaved }`, the same Map until one is added …
 
 - `useEditedTracks()` — `edited`: tracks of the open library with a cue edit in this app, a Map of track id to `{ rev, unsa…
+
+### `frontend/src/components/trackEditor/useEditing.js`
+
+What undo and redo bring back is as old as the step, Rekordbox's own cues are not.
+
+- `useEditing()` — travel(direction, step) { const now = queue.get(library, trackId); if (!editable || !now) return; e…
+
+### `frontend/src/components/trackEditor/useGridHold.js`
+
+`hold` of gridHold.js and the grid it shows right now (`{ key, items }` or null).
+
+- `useGridHold()` — `hold` of gridHold.js and the grid it shows right now (`{ key, items }` or null).
 
 ### `frontend/src/components/trackEditor/useLostEdits.js`
 
@@ -4649,6 +4682,10 @@ Hot cues A-H.
 - `COLLECTION()`
 - `OPENED()`
 
+### `frontend/src/components/trackEditor/GridBar.jsx`
+
+*(no module docstring)*
+
 ### `frontend/src/components/trackEditor/LeftTracks.jsx`
 
 *(no module docstring)*
@@ -4664,6 +4701,8 @@ Detail container border; the scrollbar is measured once it is there.
 ### `frontend/src/components/trackEditor/TransportBar.jsx`
 
 Subscribes on its own: the page does not re-render with the playhead.
+
+- `Separator()`
 
 ### `frontend/src/components/usb/MetadataSyncPanel.jsx`
 

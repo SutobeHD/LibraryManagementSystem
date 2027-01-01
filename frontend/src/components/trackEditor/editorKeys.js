@@ -18,6 +18,9 @@ export function editorKeyAction(e) {
         if (e.shiftKey) return letter === 'z' ? { type: 'redo' } : null;
         return { type: HISTORY_KEYS[letter] };
     }
+    // Alt+Left / Alt+Right, which would else leave the page in the browser.
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key in ARROWS)
+        return { type: 'gridShift', dir: ARROWS[e.key] };
     if (e.ctrlKey || e.metaKey || e.altKey) return null;
     if (e.code === 'Space') return { type: e.repeat ? 'none' : 'toggle' };
     if (e.key in ARROWS)

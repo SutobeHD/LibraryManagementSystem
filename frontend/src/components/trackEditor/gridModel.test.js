@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { expandBeatGrid } from '../../audio/beatGrid.js';
-import { gridEntries } from './editorModel.js';
+import { editStatus, editedTracks, gridEntries, gridNotice, withLocalGrid } from './editorModel.js';
+import { editorKeyAction } from './editorKeys.js';
 import { createGridHold } from './gridHold.js';
 import {
     SEVERAL_TEMPOS,
@@ -21,6 +22,8 @@ import {
     tempoOf,
     unpackGrid,
 } from './gridModel.js';
+import { createHistory } from './history.js';
+import { createSaveQueue } from './saveQueue.js';
 
 const END = 600_000;
 const even = (bpm, first, count, beat = 1) =>
@@ -221,4 +224,160 @@ test('grid: a held button is one edit, made on letting go', () => {
     now = TWO;
     hold.release();
     assert.equal(now, TWO);
+});
+
+test('keys: Alt with an arrow moves the grid, no other key with Alt', () => {
+    const key = (over) =>
+        editorKeyAction({ key: '', code: '', altKey: true, repeat: false, ...over });
+    assert.deepEqual(key({ key: 'ArrowLeft' }), { type: 'gridShift', dir: -1 });
+    assert.deepEqual(key({ key: 'ArrowRight', repeat: true }), { type: 'gridShift', dir: 1 });
+    assert.equal(key({ key: 'ArrowRight', ctrlKey: true }), null);
+    assert.equal(key({ key: 'ArrowRight', shiftKey: true }), null);
+    assert.equal(key({ key: 'q' }), null);
+});
+
+test('history: cues and grid share one line, a part can lose its steps alone', () => {
+    const history = createHistory();
+    assert.deepEqual(history.next('a'), { undo: null, redo: null });
+    history.push('a', { part: 'grid', items: GRID });
+    history.push('a', { part: 'cues', items: [] });
+    assert.equal(history.next('a').undo.part, 'cues');
+    history.undo('a', { part: 'cues', items: [1] });
+    assert.deepEqual(history.next('a'), {
+        undo: { part: 'grid', items: GRID },
+        redo: { part: 'cues', items: [1] },
+    });
+    history.clear('a', 'grid');
+    assert.deepEqual(history.can('a'), { undo: false, redo: true });
+    history.clear('a');
+    assert.deepEqual(history.can('a'), { undo: false, redo: false });
+});
+
+test('status: one unsaved part is enough for "Not saved"', () => {
+    const edits = { cues: { state: 'ok', source: 'app' }, grid: { state: 'ok', source: 'app' } };
+    const saved = { dirty: false, status: 'idle' };
+    const of = (entry, gridEntry, more = {}) => {
+        const { text, part } = editStatus({ edits: { ...edits, ...more }, entry, gridEntry });
+        return [text, part];
+    };
+    const stuck = { dirty: true, status: 'stuck', message: 'no' };
+    const saving = { dirty: true, status: 'saving' };
+    assert.equal(of(saved, saved)[0], 'Saved in this app - not in Rekordbox or on USB yet');
+    assert.deepEqual(of(saved, stuck), ['Not saved', 'grid']);
+    assert.deepEqual(of(saving, stuck), ['Not saved', 'grid']);
+    assert.deepEqual(of(stuck, saving), ['Not saved', 'cues']);
+    assert.deepEqual(of(saved, saving), ['Saving...', 'grid']);
+    const grid = { ...edits.grid, base_changed: true };
+    assert.deepEqual(of(saved, saved, { grid }), ['Changed in Rekordbox since your edit', 'grid']);
+    assert.deepEqual(of(saving, saved, { grid }), ['Saving...', 'cues']);
+});
+
+test('grid: the page shows the queue, never an edit of a grid that was not read', () => {
+    const entry = { items: GRID, part: null };
+    const shown = withLocalGrid({ cues: 1, grid: { state: 'none', items: [] } }, entry);
+    assert.deepEqual(shown, { cues: 1, grid: { state: 'ok', items: GRID } });
+    assert.equal(gridNotice(shown.grid), '');
+    for (const state of ['loading', 'error']) {
+        const edits = { grid: { state, items: [] } };
+        assert.equal(withLocalGrid(edits, entry), edits);
+        assert.notEqual(gridNotice(edits.grid), 'No beatgrid');
+    }
+});
+
+test('list: a grid edit has its own mark', () => {
+    const rows = [
+        { content_id: '1', parts: [{ part: 'grid', rev: 3 }] },
+        { content_id: '2', parts: [{ part: 'cues', rev: 1 }] },
+    ];
+    const marks = new Map([['5', 'unsaved']]);
+    const grids = editedTracks(rows, marks, 'grid');
+    assert.deepEqual([...grids.keys()], ['1', '5']);
+    assert.deepEqual(grids.get('1'), { rev: 3, unsaved: false });
+    assert.equal(grids.get('5').unsaved, true);
+});
+
+// The queue with the options of editorStore.js and a server that keeps one grid.
+function gridQueue({ data = new Map(), down = false, base = GRID } = {}) {
+    const server = { items: base, rev: 0, token: 't0', down, puts: [] };
+    const part = (over) => ({
+        state: 'ok',
+        source: server.rev ? 'app' : 'rekordbox',
+        items: server.items,
+        rev: server.rev,
+        base_token: server.token,
+        current_token: server.token,
+        ...over,
+    });
+    const queue = createSaveQueue({
+        client: {
+            library: async () => 'lib',
+            put: async (trackId, body) => {
+                if (server.down) throw new Error('down');
+                server.puts.push(body);
+                server.items = JSON.parse(JSON.stringify(body.items));
+                server.rev += 1;
+                return part();
+            },
+            discard: async () => {
+                server.items = base;
+                server.rev = 0;
+                return part();
+            },
+        },
+        storage: {
+            get length() {
+                return data.size;
+            },
+            key: (i) => [...data.keys()][i] ?? null,
+            getItem: (k) => data.get(k) ?? null,
+            setItem: (k, v) => data.set(k, v),
+            removeItem: (k) => data.delete(k),
+        },
+        clock: { now: () => 0, setTimeout: () => 1, clearTimeout: () => {} },
+        retryMs: [1000],
+        same: sameGrid,
+        merge: null,
+        prefix: 'grid|',
+        pack: packGrid,
+        unpack: unpackGrid,
+    });
+    queue.setLibrary('lib');
+    return { queue, server, data, part };
+}
+
+test('grid queue: saved, kept over a crash in the short form, sent after it', async () => {
+    const first = gridQueue({ down: true });
+    first.queue.adopt('lib', '7', first.part());
+    const moved = shiftGrid(GRID, 10, END).items;
+    first.queue.edit('lib', '7', moved, 'Song');
+    await first.queue.flush();
+    assert.equal(first.queue.get('lib', '7').status, 'failed');
+    const [kept] = [...first.data.values()];
+    assert.ok(kept.length < JSON.stringify(moved).length);
+
+    const second = gridQueue({ data: first.data });
+    await second.queue.flush();
+    const entry = second.queue.get('lib', '7');
+    assert.equal(entry.dirty, false);
+    assert.ok(sameGrid(entry.items, moved));
+    assert.deepEqual(second.server.puts[0].items, moved);
+    assert.equal(second.data.size, 0);
+    // The answer keeps the array: the wave is not drawn again.
+    const shown = entry.items;
+    second.queue.adopt('lib', '7', second.part({ items: [...shown] }));
+    assert.equal(second.queue.get('lib', '7').items, shown);
+});
+
+test('grid queue: a kept edit replaces a changed Rekordbox grid as a whole', async () => {
+    const { queue, server, part } = gridQueue();
+    queue.adopt('lib', '7', part());
+    queue.edit('lib', '7', TWO);
+    await queue.flush();
+    queue.adopt('lib', '7', part({ base_changed: true, current_token: 't9' }));
+    queue.offerNewBase('lib', '7');
+    queue.resolve('lib', '7', true);
+    await queue.flush();
+    assert.equal(server.puts.at(-1).base_token, 't9');
+    assert.deepEqual(server.puts.at(-1).items, TWO);
+    assert.equal(server.puts.at(-1).rev, 1);
 });

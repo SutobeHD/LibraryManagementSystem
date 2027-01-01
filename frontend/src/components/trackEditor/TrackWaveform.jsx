@@ -6,6 +6,7 @@ import React, {
     useMemo,
     useRef,
     useState,
+    useSyncExternalStore,
 } from 'react';
 import computeBeats from '../waveform/computeBeats';
 import useWaveSurfer from '../waveform/useWaveSurfer';
@@ -36,6 +37,7 @@ const latestRef = (ref, value) => {
  * (useWaveSurfer + WaveformCanvas) without its editing. Mount it with a `key` per
  * track: a switch destroys the player, its buffer and its AudioContext.
  *
+ * `tempoAt(seconds)` is the BPM of the grid there, `bpm` the one of a track without.
  * `loop` (loopModel.js) repeats while it is on; every jump out of it, also one made here,
  * switches it off and calls `onLoopOff`. `onJump(marker)` is a click on a cue's handle,
  * `onMove(marker, time)` the release of a drag, `onEdge(marker, 'in' | 'out', time)` that of
@@ -46,6 +48,7 @@ const TrackWaveform = forwardRef(function TrackWaveform(
         path,
         grid,
         bpm,
+        tempoAt,
         markers,
         loop,
         zoom,
@@ -118,6 +121,12 @@ const TrackWaveform = forwardRef(function TrackWaveform(
         // Without a real grid computeBeats would invent an even one.
         () => (grid.length ? computeBeats(grid, bpm || grid[0].bpm, duration) : []),
         [grid, bpm, duration]
+    );
+
+    // How many lines fit. In whole BPM: a grid that follows a drummer has another tempo at
+    // every beat, and each new number draws all lines again.
+    const tempo = useSyncExternalStore(playhead.subscribe, () =>
+        Math.round(tempoAt(playhead.getTime()))
     );
 
     useEffect(() => {
@@ -459,7 +468,7 @@ const TrackWaveform = forwardRef(function TrackWaveform(
                 isDragOver={false}
                 beats={beats}
                 duration={duration}
-                bpm={bpm || grid[0]?.bpm || 0}
+                bpm={tempo || bpm || 0}
                 zoom={zoom}
             >
                 {notice && !error && (

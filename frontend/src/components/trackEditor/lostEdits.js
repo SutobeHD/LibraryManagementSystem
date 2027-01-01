@@ -1,4 +1,4 @@
-// Unsaved cue edits of tracks that have left the library: the backend refuses them for
+// Unsaved edits of tracks that have left the library: the backend refuses them for
 // ever, and the track cannot be opened any more to discard them. The user is asked once
 // per app start whether to throw such an edit away. Pure: queue and dialog are handed in.
 
@@ -16,8 +16,8 @@ export function createTurns() {
     };
 }
 
-/** `queue` is a save queue, `confirm` works like confirmModal. */
-export function createLostEdits({ queue, confirm, inTurn }) {
+/** `queue` is the save queue of the `what`s, `confirm` works like confirmModal. */
+export function createLostEdits({ queue, confirm, inTurn, what = 'cue edit' }) {
     const kept = new Set();
     let shown = '';
     let asking = false;
@@ -34,8 +34,8 @@ export function createLostEdits({ queue, confirm, inTurn }) {
                     // Settled, or the page left, while another dialog was open.
                     waiting().includes(entry)
                         ? confirm({
-                              title: 'Throw away this cue edit?',
-                              message: `"${nameOf(entry)}" is no longer in this library. Its cue edit was never saved.`,
+                              title: `Throw away this ${what}?`,
+                              message: `"${nameOf(entry)}" is no longer in this library. Its ${what} was never saved.`,
                               // Nobody asked for this dialog and the edit has no way back:
                               // an Enter or Space meant for the page has to keep it.
                               confirmLabel: 'Keep',
