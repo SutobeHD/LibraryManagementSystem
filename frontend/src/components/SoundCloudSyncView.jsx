@@ -273,6 +273,7 @@ const PlaylistCard = ({
 
 const SoundCloudSyncView = () => {
     const [playlists, setPlaylists] = useState([]);
+    const [playlistsTruncated, setPlaylistsTruncated] = useState(false);
     const [likes, setLikes] = useState(null);
     const [loading, setLoading] = useState(false);
     const [syncing, setSyncing] = useState(false);
@@ -329,6 +330,7 @@ const SoundCloudSyncView = () => {
             log.debug('[SC] Mapped Playlists for UI:', pls);
 
             setPlaylists(pls);
+            setPlaylistsTruncated(res.data?.playlists_truncated === true);
             setLikes(lks);
             setAuthRequired(false);
         } catch (e) {
@@ -582,6 +584,17 @@ const SoundCloudSyncView = () => {
             if (res.data.skipped_deletion_reason) {
                 toast.error(res.data.skipped_deletion_reason, { duration: 8000 });
             }
+            const missingIds = res.data.missing_playlist_ids || [];
+            if (missingIds.length > 0) {
+                const names = missingIds.map((id) => {
+                    const known = playlists.find((p) => String(p.id) === String(id));
+                    return `„${known?.title || id}“`;
+                });
+                toast.error(
+                    `Auf SoundCloud nicht gefunden und nicht zusammengeführt: ${names.join(', ')}`,
+                    { duration: 8000 }
+                );
+            }
             setMergeMode(false);
             setMergeName('');
             setDeleteOriginals(false);
@@ -779,8 +792,9 @@ const SoundCloudSyncView = () => {
                         </label>
                         {deleteOriginals && (
                             <p className="text-[9px] text-amber2/80 leading-relaxed pl-5">
-                                ⚠️ Löschen erfolgt nur, wenn <strong>alle</strong> gematchten Tracks
-                                sicher in der neuen Playlist vorhanden sind.
+                                ⚠️ Löschen erfolgt nur, wenn <strong>alle</strong> Tracks der
+                                Ursprungsplaylisten in der neuen Playlist vorhanden sind, auch
+                                solche, die nur in der App stehen. Sie werden dafür übernommen.
                             </p>
                         )}
                     </div>
@@ -835,6 +849,13 @@ const SoundCloudSyncView = () => {
                                 results={syncResults}
                                 onClose={() => setSyncResults(null)}
                             />
+                        )}
+
+                        {playlistsTruncated && (
+                            <p className="mb-4 flex items-center gap-2 text-xs text-amber2">
+                                <AlertTriangle size={14} className="shrink-0" />
+                                Liste unvollständig: SoundCloud hat nicht alle Playlisten geliefert.
+                            </p>
                         )}
 
                         {/* Playlist Grid */}

@@ -8851,6 +8851,7 @@ SoundCloud sync: which tracks are missing, all likes, and the true reason of a f
 - `sc()`
 - `db()`
 - `post()`
+- `get()`
 - `TestMissingList`
 - `  TestMissingList.test_names_every_missing_track_in_sc_order()`
 - `  TestMissingList.test_is_there_when_nothing_matches()`
@@ -8882,6 +8883,31 @@ SoundCloud sync: which tracks are missing, all likes, and the true reason of a f
 - `  TestMerge.test_failed_fetch_changes_nothing()`
 - `  TestMerge.test_failed_reread_keeps_the_originals()` — No match in either source: an empty "required" set used to pass the check.
 - `  TestMerge.test_good_merge_still_deletes_the_originals()`
+- `  TestMerge.test_a_track_only_in_the_local_list_moves_along()` — Lost before: "30" is not on SoundCloud, so nothing missed it.
+- `  TestMerge.test_an_empty_soundcloud_playlist_loses_nothing()`
+- `  TestMerge.test_a_track_twice_in_the_original_goes_in_once()`
+- `  TestMerge.test_without_delete_originals_only_the_matches_are_added()`
+- `  TestMerge.test_a_never_synced_playlist_is_no_error()`
+- `  TestMerge.test_a_track_that_cannot_be_added_keeps_all()` — "20" is a match of SoundCloud, "30" stands only in the local list.
+- `  TestMerge.test_an_add_that_only_claims_success_keeps_all()`
+- `  TestMerge.test_a_hidden_track_of_the_original_is_not_overlooked()` — The facade leaves hidden streaming tracks out; the library itself has them.
+- `  TestMerge.test_two_local_lists_of_one_name_are_kept_and_named()`
+- `  TestMerge.test_the_merged_list_is_never_its_own_original()`
+- `  TestMerge.test_two_sources_of_one_title_delete_their_list_once()`
+- `  TestMerge.test_a_folder_or_smart_list_is_no_original()`
+- `  TestMerge.test_a_folder_as_target_keeps_all()`
+- `  TestMerge.test_a_failed_delete_is_reported()`
+- `  TestMerge.test_a_missing_id_is_named_and_its_list_stays()`
+- `  TestMerge.test_no_id_found_creates_nothing()`
+- `  TestMerge.test_ids_as_text_are_the_same_ids()`
+- `  TestMerge.test_unreadable_list_is_an_error()`
+- `  TestMerge.test_cut_list_merges_what_it_has()`
+- `  TestMerge.test_rekordbox_running_reads_and_writes_nothing()`
+- `  TestMerge.test_expired_login_stays_a_401()`
+- `TestListOfPlaylists` — GET /playlists and sync-all: unreadable is an error, cut short says so.
+- `  TestListOfPlaylists.test_unreadable_is_an_error_and_not_none()`
+- `  TestListOfPlaylists.test_cut_list_carries_the_flag()`
+- `  TestListOfPlaylists.test_an_account_without_playlists_stays_a_200()`
 
 ### `tests/test_security_compare.py`
 
