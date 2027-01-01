@@ -29,6 +29,7 @@ test = "getestet"
 tested = "2026-11-07"
 desc = "Sidecar-DB mit Migrationen: Collections, Aliases, SC-Binding, Sync-State, Katalog-Cache."
 paths = ["app/artist_store/schema.py", "tests/test_artist_store_schema.py", "tests/test_thread_connection_path.py"]
+notes = "2027-01-01: Tabellen je Datei statt je Prozess (Wechsel des Datenordners, auch zurück); Artist-Index mit 3000 künstlichen Collections 38 -> 15 ms, mit LMS_DATA_DIR 380 -> 15 ms."
 
 [[feature]]
 id = "artist-favourites"

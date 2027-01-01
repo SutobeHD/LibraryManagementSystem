@@ -8,7 +8,8 @@ previous database file after the path had changed.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator
+import uuid
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import ModuleType
@@ -21,6 +22,30 @@ from app.metadata_fixer import schema as fixer_schema
 from app.track_edits import schema as edits_schema
 
 STORES = [auth_db, artist_schema, fixer_schema, edits_schema]
+
+
+def _use_auth() -> int:
+    auth_db.create_device(uuid.uuid4().hex, "phone")
+    return len(auth_db.list_devices())
+
+
+def _use_artists() -> int:
+    artist_schema.create_collection("Artist")
+    return len(artist_schema.list_collections())
+
+
+def _use_fixer() -> int:
+    fixer_schema.init_db()  # every caller does, at the start of each operation
+    fixer_schema.create_run([1])
+    return len(fixer_schema.list_runs())
+
+
+def _use_edits() -> int:
+    return len(edits_schema._connect().execute("SELECT * FROM track_edits").fetchall())
+
+
+USES = [(auth_db, _use_auth), (artist_schema, _use_artists), (fixer_schema, _use_fixer)]
+USES.append((edits_schema, _use_edits))
 
 
 def _file_of(conn: sqlite3.Connection) -> Path:
@@ -64,3 +89,47 @@ def test_an_unchanged_path_keeps_the_connection(
         assert worker.submit(store._connect).result() is first
     finally:
         first.close()
+
+
+@pytest.mark.parametrize(("store", "use"), USES, ids=lambda value: value.__name__)
+def test_each_new_file_has_its_tables_before_the_first_use(
+    store: ModuleType,
+    use: Callable[[], int],
+    worker: ThreadPoolExecutor,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two surviving threads, one path change, and back."""
+    with ThreadPoolExecutor(max_workers=1) as other:
+        for name in ("first", "second", "first"):
+            monkeypatch.setattr(store, "_db_path", lambda n=name: tmp_path / f"{n}.db")
+            for thread in (worker, other):
+                thread.submit(use).result()
+        for thread in (worker, other):
+            thread.submit(lambda: store._local.conn.close()).result()
+
+
+@pytest.mark.parametrize("store", STORES, ids=lambda module: module.__name__)
+def test_an_open_store_follows_lms_data_dir_without_touching_the_folder(
+    store: ModuleType, worker: ThreadPoolExecutor, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created: list[Path] = []
+    mkdir = Path.mkdir
+
+    def _mkdir(self: Path, *args: object, **kwargs: object) -> None:
+        created.append(self)
+        mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", _mkdir)
+    monkeypatch.setenv("LMS_DATA_DIR", str(tmp_path / "first"))
+    conn = worker.submit(store._connect).result()
+    created.clear()
+    assert worker.submit(store._connect).result() is conn
+    assert created == []
+
+    monkeypatch.setenv("LMS_DATA_DIR", str(tmp_path / "second"))
+    conn = worker.submit(store._connect).result()
+    try:
+        assert _file_of(conn).parent == tmp_path / "second"
+    finally:
+        conn.close()

@@ -381,6 +381,7 @@ artist_store.schema — sidecar DB + migration runner for the Artist Hub (T-3).
 - `add_alias()` — Map a raw library artist string onto a collection.
 - `remove_alias()`
 - `list_aliases()`
+- `aliases_by_collection()` — The aliases of every collection of ``kind``, each list in ``list_aliases`` order.
 - `resolve_alias()` — Collection a raw library artist string belongs to, or None.
 - `set_link()` — Bind a collection to a provider account (SoundCloud today).
 - `get_link()`
@@ -498,7 +499,7 @@ Bearer-token authentication for the FastAPI sidecar.
 
 auth_db — sidecar-local store for per-device paired tokens (Phase-2 auth).
 
-- `init_db()` — Idempotent schema create.
+- `init_db()` — Eager schema create (``_connect`` does it).
 - `create_device()` — Register a freshly-issued device token.
 - `paired_token_valid()` — True iff ``candidate`` matches a non-revoked paired device token.
 - `list_devices()` — All devices (incl.
@@ -6067,6 +6068,7 @@ Artist-Hub registry tests (T-4 — app/artist_store/registry.py).
 - `test_browse_without_a_library_or_favourites_is_an_empty_page()`
 - `test_browse_lists_a_favourite_the_library_no_longer_contains()` — Raising artist_view_threshold after favouriting must not orphan the star.
 - `test_browse_writes_nothing()`
+- `test_the_store_index_asks_once_for_all_aliases()` — Every query resolves the data folder; one per collection cost a big store seconds.
 
 ### `tests/test_artist_store_schema.py`
 
@@ -6118,6 +6120,7 @@ Artist-Hub sidecar schema tests (T-3 — app/artist_store/schema.py).
 - `  TestWriteLocking.test_concurrent_writers_do_not_lose_rows()`
 - `  TestWriteLocking.test_a_failed_write_rolls_back_and_frees_the_database()` — A writer that raised must not leave its transaction open on the thread.
 - `test_parallel_first_requests_open_a_new_store()` — The Artists page sends several requests at once; the file does not exist yet.
+- `test_a_surviving_thread_gets_the_tables_of_each_new_file()` — The data folder changes while the process, and its thread, go on.
 
 ### `tests/test_artist_sync.py`
 
@@ -9617,6 +9620,8 @@ A cached per-thread SQLite connection belongs to the file it was opened on.
 - `worker()` — One thread that lives for the whole test, like a pooled request worker.
 - `test_a_surviving_thread_follows_the_database_path()`
 - `test_an_unchanged_path_keeps_the_connection()`
+- `test_each_new_file_has_its_tables_before_the_first_use()` — Two surviving threads, one path change, and back.
+- `test_an_open_store_follows_lms_data_dir_without_touching_the_folder()`
 
 ### `tests/test_timeline_render.py`
 
