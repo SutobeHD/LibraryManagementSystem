@@ -145,6 +145,8 @@ def test_failed_onelibrary_stage_makes_the_sync_fail(tmp_path, monkeypatch, sync
     stick.mkdir()
     engine = _engine(tmp_path, stick)
     monkeypatch.setattr(usb_manager.UsbProfileManager, "save_profile", lambda p: p)
+    library = _library(tmp_path, 1)
+    monkeypatch.setattr("app.library_source.from_db", lambda _db: library)
 
     def one_fails(self, profile, playlist_ids=None):
         yield {"stage": "error", "message": "OneLibrary: exportLibrary.db locked", "progress": -1}
@@ -156,7 +158,7 @@ def test_failed_onelibrary_stage_makes_the_sync_fail(tmp_path, monkeypatch, sync
     monkeypatch.setattr(UsbSyncEngine, "_sync_library_legacy", legacy_ok)
 
     if sync_type == "playlists":
-        events = list(engine.sync_playlists(_profile(stick), ["p1"]))
+        events = list(engine.sync_playlists(_profile(stick), ["all"]))
     else:
         events = list(engine.sync_collection(_profile(stick)))
 
@@ -170,6 +172,8 @@ def test_clean_sync_still_ends_on_complete(tmp_path, monkeypatch):
     stick.mkdir()
     engine = _engine(tmp_path, stick)
     monkeypatch.setattr(usb_manager.UsbProfileManager, "save_profile", lambda p: p)
+    library = _library(tmp_path, 1)
+    monkeypatch.setattr("app.library_source.from_db", lambda _db: library)
 
     def ok(self, profile, playlist_ids=None):
         yield {"stage": "complete", "message": "done", "progress": 100}
@@ -177,7 +181,7 @@ def test_clean_sync_still_ends_on_complete(tmp_path, monkeypatch):
     monkeypatch.setattr(UsbSyncEngine, "_sync_library_one", ok)
     monkeypatch.setattr(UsbSyncEngine, "_sync_library_legacy", ok)
 
-    assert list(engine.sync_playlists(_profile(stick), ["p1"]))[-1]["stage"] == "complete"
+    assert list(engine.sync_playlists(_profile(stick), ["all"]))[-1]["stage"] == "complete"
 
 
 # --- the diff compares the selection with the stick --------------------------

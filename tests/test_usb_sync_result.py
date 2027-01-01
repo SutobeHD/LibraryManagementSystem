@@ -55,7 +55,15 @@ def _error(text: str) -> dict:
 
 @pytest.fixture
 def writers(monkeypatch) -> dict[str, list[dict]]:
-    """The events of both writers; a test changes them. Keys: one, xml, or a stick folder."""
+    """The events of both writers; a test changes them. Keys: one, xml, or a stick folder.
+
+    The library has one track, in playlist "1".
+    """
+    library = SimpleNamespace(
+        iter_tracks=lambda: iter([{"id": "t1"}]),
+        get_playlist_track_ids=lambda pid: ["t1"] if pid == "1" else [],
+    )
+    monkeypatch.setattr("app.library_source.from_db", lambda _db: library)
     events: dict[str, list[dict]] = {"one": [ONE_DONE], "xml": [XML_DONE]}
 
     def one(self, _profile, _playlist_ids=None):
@@ -87,7 +95,7 @@ def _plug(scan: list[dict], root: Path, label: str, **profile: object) -> dict:
     root.mkdir(exist_ok=True)
     dev = {"device_id": label, "drive": str(root), "label": label, "filesystem": "exFAT"}
     scan.append(dev)
-    return UsbProfileManager.save_profile({**dev, **profile})
+    return UsbProfileManager.save_profile({**dev, "sync_playlists": ["1"], **profile})
 
 
 def _post(headers: dict[str, str], url: str, body: dict | None = None) -> httpx.Response:
@@ -357,11 +365,11 @@ def test_one_of_two_sticks_fails(scan, writers, tmp_path, auth_token):
 
 
 def test_a_crash_of_one_stick_is_a_failure(scan, monkeypatch, tmp_path, auth_token):
-    def crash(_self, _profile, _types):
+    def crash(_self, _profile, _ids, _types):
         raise RuntimeError("rbox gave up")
         yield
 
-    monkeypatch.setattr(UsbSyncEngine, "sync_collection", crash)
+    monkeypatch.setattr(UsbSyncEngine, "sync_playlists", crash)
     _plug(scan, tmp_path / "a", "STICK A")
 
     result = _post(auth_token, "/api/usb/sync/all").json()["result"]
