@@ -9622,6 +9622,7 @@ A cached per-thread SQLite connection belongs to the file it was opened on.
 - `test_an_unchanged_path_keeps_the_connection()`
 - `test_each_new_file_has_its_tables_before_the_first_use()` — Two surviving threads, one path change, and back.
 - `test_an_open_store_follows_lms_data_dir_without_touching_the_folder()`
+- `test_threads_that_open_a_new_file_together_all_get_it()` — SQLite does not wait for the lock of the first switch to WAL: one thread at a time.
 
 ### `tests/test_timeline_render.py`
 
