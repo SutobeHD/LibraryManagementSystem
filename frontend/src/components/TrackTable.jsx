@@ -13,6 +13,7 @@ import { ANALYZE_FULL_TIMEOUT_MS, TRACK_TABLE_TEXT_COL_MIN_PX } from '../config/
 import { askAnalysisDepth } from './analysisDepth';
 import { analysisOutcome } from '../utils/analysisOutcome';
 import { openExternal } from '../utils/openExternal';
+import { isTrackDrag, offerTrack } from '../utils/trackDrag';
 import { useVirtualRows } from '../hooks/useVirtualRows';
 import { dateAdded, formatOf, mytagList, rowKeysOf, sortTracks } from '../utils/trackSort';
 import {
@@ -175,6 +176,8 @@ const TrackTable = ({
     onOpenStudio,
     onPlay,
     onReorder,
+    // Every row can be dragged out of the list, onto a playlist beside it.
+    dragToPlaylists = false,
     onRemove,
     onDelete,
     onAddToPlaylist,
@@ -301,6 +304,7 @@ const TrackTable = ({
             onEditTrack,
             onPlay,
             onReorder,
+            dragToPlaylists,
             onRemove,
             playlistId,
             visibleRows: sortedTracks,
@@ -345,7 +349,8 @@ const TrackTable = ({
                 openTrackMenu(e, track, track.Title);
             },
             dragStart(e, track, index) {
-                if (!latest.current.onReorder) return;
+                const { onReorder: reorder, dragToPlaylists: dragOut } = latest.current;
+                if (!reorder && !dragOut) return;
                 e.dataTransfer.setData(
                     'application/json',
                     JSON.stringify({
@@ -356,6 +361,12 @@ const TrackTable = ({
                     })
                 );
                 e.dataTransfer.effectAllowed = 'move';
+                if (dragOut) offerTrack(e.dataTransfer, trackIdOf(track));
+            },
+            dragOver(e) {
+                // A list without an order of its own takes no track back.
+                if (!latest.current.onReorder && isTrackDrag(e.dataTransfer)) return;
+                allowDrop(e);
             },
             drop(e, index) {
                 e.preventDefault();
@@ -433,7 +444,7 @@ const TrackTable = ({
         }
     }, [markedIndex, markedId, scrollRef, bodyRef]);
 
-    const canReorder = !!onReorder;
+    const canDrag = !!onReorder || dragToPlaylists;
     const canRemove = !!onRemove;
     const rows = [];
     for (let index = start; index < end; index += 1) {
@@ -450,7 +461,7 @@ const TrackTable = ({
                 marked={index === markedIndex}
                 visible={visible}
                 customColumns={customColumns}
-                canReorder={canReorder}
+                canDrag={canDrag}
                 canRemove={canRemove}
                 actions={rowActions}
             />
@@ -580,7 +591,7 @@ const TrackRow = memo(function TrackRow({
     marked,
     visible,
     customColumns,
-    canReorder,
+    canDrag,
     canRemove,
     actions,
 }) {
@@ -592,9 +603,9 @@ const TrackRow = memo(function TrackRow({
             className={`tt-row group transition-colors cursor-pointer text-[12px] hover:bg-mx-hover ${selected ? 'tt-selected' : ''} ${marked ? '!bg-mx-selected [&>td:first-child]:shadow-[inset_3px_0_0_var(--amber)]' : ''}`}
             aria-current={marked || undefined}
             style={ROW_STYLE}
-            draggable={canReorder}
+            draggable={canDrag}
             onDragStart={(e) => actions.dragStart(e, t, index)}
-            onDragOver={allowDrop}
+            onDragOver={actions.dragOver}
             onDrop={(e) => actions.drop(e, index)}
         >
             {visible.has('index') && (
