@@ -46,7 +46,7 @@ def _neutral_library_config(monkeypatch):
 @pytest.fixture(autouse=True)
 def store(tmp_path, monkeypatch):
     monkeypatch.setattr(schema, "_db_path", lambda: tmp_path / "artists.db")
-    monkeypatch.setattr(schema, "_initialised", False)
+    monkeypatch.setattr(schema, "_ready", set())
     _close_thread_conn()
     schema.init_db()
     yield schema
