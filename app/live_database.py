@@ -33,6 +33,10 @@ class PlaylistEntryChanged(LookupError):
     """The playlist position a caller named does not hold the track it named."""
 
 
+class PlaylistNotFound(LookupError):
+    """The open library has no playlist with the id a caller named."""
+
+
 def playlist_entry_place(shown: list[int], index: int, target: int = 0) -> tuple[int, int]:
     """Translate positions among the listed playlist entries into places of the full list.
 
@@ -1011,6 +1015,41 @@ class LiveRekordboxDB:
         except Exception as e:
             logger.error(f"Failed to get tracks for playlist {pid}: {e}")
             return []
+
+    def read_playlist_tracks(self, pid: str) -> list[dict[str, Any]]:
+        """The rows of ``get_playlist_tracks``, for a caller that must not take a failed read
+        for an empty list.
+
+        Raises ``PlaylistNotFound`` for an unknown id and ``SmartListError`` for an
+        intelligent list whose rule cannot be read; any other error goes through as well.
+        """
+        pid = str(pid)
+        node = next((p for p in self.playlists if str(p["ID"]) == pid), None)
+        children: dict[str, list[str]] = defaultdict(list)
+        for p in self.playlists:
+            children[str(p["ParentID"])].append(str(p["ID"]))
+        if node is None and pid not in children:
+            raise PlaylistNotFound(pid)
+
+        if node is None or str(node.get("Type")) == "0" or pid in children:
+            # A folder: every track below it once, in the order of the lists.
+            below = {pid: None}
+            queue = [pid]
+            while queue:
+                new = [c for c in children.get(queue.pop(0), ()) if c not in below]
+                below.update(dict.fromkeys(new))
+                queue.extend(new)
+            cids = dict.fromkeys(c for nid in below for c in self.playlists_tracks.get(nid, ()))
+            return [self.tracks[cid] for cid in cids if cid in self.tracks]
+
+        if str(node.get("Type")) == "4":
+            rules = node.get("smart_list")
+            if rules and self.smart_list_test(rules) is None:
+                raise SmartListError("the rule of this intelligent playlist cannot be read")
+            return self._get_smart_playlist_tracks(rules)
+
+        listed = self.playlists_tracks.get(pid, ())
+        return [self.tracks[cid] for cid in listed if cid in self.tracks]
 
     def _get_smart_playlist_tracks(self, xml_rules):
         """Filters the entire library based on Intelligent Playlist rules."""

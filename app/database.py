@@ -28,7 +28,12 @@ from .library_files import (
     keep_dated_copy,
     write_clean_xml,
 )
-from .live_database import LiveRekordboxDB, PlaylistEntryChanged, playlist_entry_place
+from .live_database import (
+    LiveRekordboxDB,
+    PlaylistEntryChanged,
+    PlaylistNotFound,
+    playlist_entry_place,
+)
 from .track_fields import (
     UnknownTrackIds,
     normalise_track_updates,
@@ -1149,6 +1154,12 @@ class RekordboxXMLDB:
     def get_playlist_tracks(self, pid):
         return self.playlists_tracks.get(str(pid), [])
 
+    def read_playlist_tracks(self, pid: str) -> list[dict[str, Any]]:
+        """``get_playlist_tracks``, but an unknown id raises ``PlaylistNotFound``."""
+        if self.find_playlist(pid) is None:
+            raise PlaylistNotFound(str(pid))
+        return self.get_playlist_tracks(pid)
+
     def get_track_details(self, tid):
         return self.tracks.get(str(tid))
 
@@ -2026,6 +2037,17 @@ class RekordboxDB:
         if isinstance(criteria, dict) and criteria.get("conditions"):
             return self._filter_tracks(self.evaluate_smart_playlist(pid))
         return self._filter_tracks(self.active_db.get_playlist_tracks(pid))
+
+    def read_playlist_tracks(self, pid: str) -> list[dict[str, Any]]:
+        """The rows of ``get_playlist_tracks``; raises where that one answers ``[]``.
+
+        ``PlaylistNotFound`` for an unknown id, any error of the read as it is.
+        """
+        node = next((p for p in self.playlists if str(p.get("ID")) == str(pid)), None)
+        criteria = node.get("SmartList") if node and node.get("Type") == "4" else None
+        if isinstance(criteria, dict) and criteria.get("conditions"):  # made in the app
+            return self._filter_tracks(self.evaluate_smart_playlist(pid))
+        return self._filter_tracks(self.active_db.read_playlist_tracks(pid))
 
     def get_track_details(self, tid: str) -> dict[str, Any] | None:
         return self.active_db.get_track_details(tid)

@@ -542,6 +542,7 @@ The app's own per-user data folder, in one place.
 - `  RekordboxXMLDB.flush()` — Write pending changes now.
 - `  RekordboxXMLDB.load_xml()` — Replace the library in memory with the file at ``path``.
 - `  RekordboxXMLDB.get_playlist_tracks()`
+- `  RekordboxXMLDB.read_playlist_tracks()` — ``get_playlist_tracks``, but an unknown id raises ``PlaylistNotFound``.
 - `  RekordboxXMLDB.get_track_details()`
 - `  RekordboxXMLDB.get_all_labels()`
 - `  RekordboxXMLDB.get_all_albums()`
@@ -590,6 +591,7 @@ The app's own per-user data folder, in one place.
 - `  RekordboxDB.get_tracks_by_label()`
 - `  RekordboxDB.get_tracks_by_album()`
 - `  RekordboxDB.get_playlist_tracks()`
+- `  RekordboxDB.read_playlist_tracks()` — The rows of ``get_playlist_tracks``; raises where that one answers ``[]``.
 - `  RekordboxDB.get_track_details()`
 - `  RekordboxDB.wait_for_beatgrids()` — True once the active library's beat grids are in memory; False on timeout.
 - `  RekordboxDB.import_refusal()` — Why the active library cannot take the file ``path``, None when it can.
@@ -1028,6 +1030,7 @@ The only place in ``app/`` that imports librosa: call ``load_librosa()``.
 *(no module docstring)*
 
 - `PlaylistEntryChanged` — The playlist position a caller named does not hold the track it named.
+- `PlaylistNotFound` — The open library has no playlist with the id a caller named.
 - `playlist_entry_place()` — Translate positions among the listed playlist entries into places of the full list.
 - `LiveRekordboxDB`
 - `  LiveRekordboxDB.db()` — Thread-safe access to the database connection.
@@ -1041,6 +1044,7 @@ The only place in ``app/`` that imports librosa: call ``load_librosa()``.
 - `  LiveRekordboxDB.get_tracks_by_album()`
 - `  LiveRekordboxDB.get_playlist_tree()`
 - `  LiveRekordboxDB.get_playlist_tracks()`
+- `  LiveRekordboxDB.read_playlist_tracks()` — The rows of ``get_playlist_tracks``, for a caller that must not take a failed read
 - `  LiveRekordboxDB.smart_list_test()` — A stored rule as a test for one of ``tracks``; None when it cannot be read.
 - `  LiveRekordboxDB.get_track_details()`
 - `  LiveRekordboxDB.import_refusal()` — Why a file cannot become a row of the Rekordbox library, None when it can.
@@ -7653,7 +7657,7 @@ GET /api/library/tracks — the optional ``light`` projection (app/main.py).
 - `test_light_survives_the_beatgrid_loader_writing_meanwhile()` — A writer keeps removing and re-inserting beatGrid on every cached dict
 - `test_full_list_is_encoded_in_the_threadpool_not_on_the_event_loop()`
 - `test_encoding_matches_starlette_json_response()`
-- `test_a_nan_value_is_an_empty_list_not_invalid_json()`
+- `test_a_nan_value_is_an_error_not_invalid_json()`
 
 ### `tests/test_librosa_lazy_import.py`
 
@@ -8374,13 +8378,23 @@ Track-list routes answer light rows by default (app/main.py ``_track_list_respon
 - `test_playlist_rows_are_light_by_default()`
 - `test_playlist_light_false_keeps_the_heavy_fields()`
 - `test_playlist_payload_per_track_stays_small()`
-- `test_unknown_playlist_is_an_empty_list()`
 - `test_playlist_list_is_encoded_in_the_threadpool()`
 - `test_usb_source_keeps_grids_after_a_light_playlist_fetch()`
 - `test_smart_evaluate_is_light_by_default()`
 - `test_smart_evaluate_light_false_is_the_full_rows()`
 - `test_metadata_track_lists_are_light_by_default()`
 - `test_artist_local_tracks_are_light_by_default()`
+- `live_facade()` — The facade in live mode: P1 and the empty E1 as lists, a folder with two lists that
+- `either()`
+- `test_unknown_playlist_is_not_found()`
+- `test_failed_read_is_an_error()`
+- `test_error_inside_the_live_reader_is_an_error()`
+- `test_unreadable_rule_is_an_error()`
+- `test_empty_playlist_is_an_empty_list()`
+- `test_live_reader_lists_what_the_lenient_one_lists()`
+- `test_no_library_or_a_running_load_stays_an_empty_list()`
+- `test_a_load_that_ends_during_the_read_stays_an_empty_list()`
+- `test_fresh_install_is_an_empty_list()`
 
 ### `tests/test_popularity_engine.py`
 

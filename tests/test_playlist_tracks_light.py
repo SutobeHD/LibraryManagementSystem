@@ -16,7 +16,10 @@ The contracts:
 * the projection copies, never mutates the cached dicts (USB export and
   rekordbox.xml read grids and cues from them);
 * the lists are encoded in the threadpool, not on the event loop;
-* a light row stays small: payload per track is bounded, whatever the grid length.
+* a light row stays small: payload per track is bounded, whatever the grid length;
+* an unknown playlist is a 404 and a failed read a 500 with a text, in both library modes.
+  Both used to be 200 with ``[]``, so the page showed an empty playlist and a copy of it
+  was made empty. Without an open library and during a load ``[]`` stays.
 
 The library is a real ``RekordboxDB`` facade in XML mode with hand-filled tracks.
 """
@@ -34,6 +37,7 @@ import pytest
 from app import main, services
 from app.database import RekordboxDB
 from app.library_source import XmlLibrarySource
+from app.live_database import LiveRekordboxDB
 from app.main import app
 
 HEAVY = main._LIGHT_DROP_FIELDS
@@ -152,12 +156,6 @@ def test_playlist_payload_per_track_stays_small(facade: RekordboxDB) -> None:
     assert len(full.content) > 20 * len(light.content)
 
 
-def test_unknown_playlist_is_an_empty_list(facade: RekordboxDB) -> None:
-    r = _get("/api/playlist/nope/tracks")
-    assert r.status_code == 200
-    assert r.json() == []
-
-
 def test_playlist_list_is_encoded_in_the_threadpool(
     facade: RekordboxDB, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -262,3 +260,146 @@ def test_artist_local_tracks_are_light_by_default(
     full = _get("/api/artists/a_1/local-tracks", {"light": "false"}).json()
     assert all(len(t["beatGrid"]) == GRID_LEN for t in full["tracks"])
     _assert_cache_intact(facade)
+
+
+# --- a failed read is no empty list ----------------------------------------------------
+
+RULE = (
+    '<NODE Id="1" LogicalOperator="1" AutomaticUpdate="0"><CONDITION PropertyName="genre" '
+    'Operator="1" ValueUnit="" ValueLeft="Techno" ValueRight=""/></NODE>'
+)
+BOTH_ROUTES = pytest.mark.parametrize("url", ["/api/library/tracks", "/api/playlist/P1/tracks"])
+
+
+def _node(pid: str, kind: str, parent: str = "ROOT", **more: Any) -> dict[str, Any]:
+    return {"ID": pid, "Name": pid, "Type": kind, "ParentID": parent, **more}
+
+
+@pytest.fixture
+def live_facade(facade: RekordboxDB, tmp_path: Path) -> RekordboxDB:
+    """The facade in live mode: P1 and the empty E1 as lists, a folder with two lists that
+    share a track, an empty folder, and intelligent lists with and without a readable rule."""
+    live = LiveRekordboxDB(str(tmp_path / "master.db"))
+    live.tracks = {
+        tid: {**_track(tid, str(tmp_path / f"{tid}.mp3")), "ID": tid} for tid in ("1", "2", "3")
+    }
+    live.playlists = [
+        _node("P1", "1"),
+        _node("E1", "1"),
+        _node("F1", "0"),
+        _node("F2", "0", "F1"),
+        _node("L1", "1", "F1"),
+        _node("L2", "1", "F2"),
+        _node("F0", "0"),
+        _node("S1", "4", smart_list=RULE),
+        _node("S2", "4", smart_list="<NODE"),
+        _node("S3", "4", smart_list=None),
+    ]
+    live.playlists_tracks.update(
+        {"P1": ["2", "1", "2", "gone"], "L1": ["3", "1"], "L2": ["1", "2"]}
+    )
+    live.loaded = True
+    facade.live_db = live
+    facade.mode = "live"
+    return facade
+
+
+@pytest.fixture(params=["xml", "live"])
+def either(request: pytest.FixtureRequest) -> RekordboxDB:
+    return request.getfixturevalue("facade" if request.param == "xml" else "live_facade")
+
+
+def _break(monkeypatch: pytest.MonkeyPatch, lib: RekordboxDB) -> None:
+    """Every read of the track table fails; it is where both routes get their rows."""
+
+    def _broken(_source: Any) -> Any:
+        raise RuntimeError("database disk image is malformed")
+
+    monkeypatch.setattr(lib, "_strip_streaming", _broken)
+    monkeypatch.setattr(lib, "_get_hide_streaming_setting", lambda: True)
+
+
+def test_unknown_playlist_is_not_found(either: RekordboxDB) -> None:
+    r = _get("/api/playlist/nope/tracks")
+    assert r.status_code == 404
+    assert r.json() == {"detail": "This playlist is not in the library."}
+
+
+@BOTH_ROUTES
+def test_failed_read_is_an_error(
+    either: RekordboxDB, monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    _break(monkeypatch, either)
+    r = _get(url)
+    assert r.status_code == 500
+    what = "playlist" if "playlist" in url else "library"
+    assert r.json() == {"detail": f"The {what} could not be read: database disk image is malformed"}
+
+
+def test_error_inside_the_live_reader_is_an_error(live_facade: RekordboxDB) -> None:
+    assert live_facade.live_db is not None
+    live_facade.live_db.playlists_tracks = None
+    assert live_facade.get_playlist_tracks("P1") == []  # its other callers rely on it
+    assert _get("/api/playlist/P1/tracks").status_code == 500
+
+
+def test_unreadable_rule_is_an_error(live_facade: RekordboxDB) -> None:
+    r = _get("/api/playlist/S2/tracks")
+    assert r.status_code == 500
+    assert "rule of this intelligent playlist cannot be read" in r.json()["detail"]
+
+
+def test_empty_playlist_is_an_empty_list(either: RekordboxDB) -> None:
+    if either.mode == "xml":
+        either.xml_db.playlists.append(_node("E1", "1"))
+    r = _get("/api/playlist/E1/tracks")
+    assert (r.status_code, r.json()) == (200, [])
+
+
+def test_live_reader_lists_what_the_lenient_one_lists(live_facade: RekordboxDB) -> None:
+    live = live_facade.live_db
+    assert live is not None
+    rows = {p["ID"]: live.get_playlist_tracks(p["ID"]) for p in live.playlists if p["ID"] != "S2"}
+    assert {pid: live.read_playlist_tracks(pid) for pid in rows} == rows
+    shown = {pid: [t["ID"] for t in tracks] for pid, tracks in rows.items()}
+    assert shown["P1"] == ["2", "1", "2"]
+    assert shown["F1"] == ["3", "1", "2"]
+    assert shown["S1"] == ["1", "2", "3"]
+    assert shown["E1"] == shown["F0"] == shown["S3"] == []
+    assert live.read_playlist_tracks("ROOT") == live.get_playlist_tracks("ROOT") != []
+
+
+@pytest.mark.parametrize("url", ["/api/library/tracks", "/api/playlist/nope/tracks"])
+@pytest.mark.parametrize("state", ["nothing open", "load running"])
+def test_no_library_or_a_running_load_stays_an_empty_list(
+    either: RekordboxDB, monkeypatch: pytest.MonkeyPatch, url: str, state: str
+) -> None:
+    if state == "nothing open":
+        either.loaded = False
+    else:
+        either._loads_running = 1
+    _break(monkeypatch, either)
+    r = _get(url)
+    assert (r.status_code, r.json()) == (200, [])
+
+
+def test_a_load_that_ends_during_the_read_stays_an_empty_list(
+    facade: RekordboxDB, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _ends(_pid: str) -> Any:
+        facade._loads_running = 0
+        raise main.PlaylistNotFound("P1")
+
+    facade._loads_running = 1
+    monkeypatch.setattr(facade, "read_playlist_tracks", _ends)
+    r = _get("/api/playlist/P1/tracks")
+    assert (r.status_code, r.json()) == (200, [])
+
+
+def test_fresh_install_is_an_empty_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    lib = RekordboxDB()
+    lib.mode = "xml"
+    monkeypatch.setattr(main, "db", lib)
+    for url in ("/api/library/tracks", "/api/playlist/P1/tracks"):
+        r = _get(url)
+        assert (r.status_code, r.json()) == (200, [])
