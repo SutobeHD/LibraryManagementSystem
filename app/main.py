@@ -5246,7 +5246,8 @@ async def import_paths(r: ImportPathsReq):
       group_into_playlist: bool — if true, every audio file (incl. duplicates
                                   already in the library) is gathered into a
                                   single playlist named after the source folder
-                                  (or `playlist_name` if given).
+                                  (or `playlist_name` if given). Each track is in
+                                  it before its task ends.
       playlist_name: str        — explicit playlist name override.
     """
     await asyncio.to_thread(_reject_while_rekordbox_runs, "importing tracks")
@@ -5326,13 +5327,53 @@ async def import_paths(r: ImportPathsReq):
             playlist_name = explicit_pl_name
         elif folder_for_pl is not None:
             playlist_name = folder_for_pl.name
-    collected_track_ids: list[str] = []
+    target: dict[str, str] = {}  # {"pid": id} once the playlist is found or created
+    members: set[str] = set()  # track ids already in it
+
+    def _find_or_create_playlist() -> str | None:
+        """Id of the normal playlist called ``playlist_name``; created when there is none.
+
+        Never a folder or a smart list of that name: entries written there are shown
+        nowhere. One at the top level wins over one inside a folder.
+        """
+        with db_lock():  # a second drop of the same folder must not create it again
+            named = [
+                p
+                for p in db.playlists
+                if p.get("Name") == playlist_name and str(p.get("Type")) == "1"
+            ]
+            top = [p for p in named if str(p.get("ParentID")).upper() == "ROOT"]
+            node = next(iter(top or named), None) or db.create_playlist(playlist_name, "ROOT")
+        return str(node["ID"]) if node else None
+
+    def _link_to_playlist(local_id: str | None) -> None:
+        """Put one track into the playlist of this import. Never fails the import itself."""
+        if not local_id or not playlist_name:
+            return
+        try:
+            if "pid" not in target:
+                pid = _find_or_create_playlist()
+                if pid is None:
+                    logger.warning("[Drop] Could not create playlist '%s'", playlist_name)
+                    return
+                target["pid"] = pid
+                members.update(db.get_playlist_track_ids(pid))
+            if local_id in members:
+                return
+            if db.add_track_to_playlist(target["pid"], local_id):
+                members.add(local_id)
+                counters["linked"] += 1
+            else:
+                logger.warning("[Drop] Track %s not added to '%s'", local_id, playlist_name)
+        except BaseException as exc:  # an rbox (pyo3) panic is no Exception
+            logger.warning("[Drop] Adding %s to '%s' failed: %s", local_id, playlist_name, exc)
 
     def _process_one(f: Path, tid: str) -> None:
         local_id: str | None = None
         known = _known_import_path(f, job)
         if known is not None:
             local_id = _track_id_for_path(known)
+            _link_to_playlist(local_id)
             import_tracker.update(
                 tid,
                 status="Skipped",
@@ -5341,8 +5382,6 @@ async def import_paths(r: ImportPathsReq):
                 local_track_id=local_id,
             )
             counters["skipped"] += 1
-            if local_id and group_into_playlist:
-                collected_track_ids.append(local_id)
             return
         threading.current_thread()._lms_import_tid = tid  # type: ignore[attr-defined]  # deliberate per-thread tag; threading.Thread has no slot for it
         try:
@@ -5350,6 +5389,7 @@ async def import_paths(r: ImportPathsReq):
             import_tracker.update(tid, status="Importing", progress=60)
             local_id_raw, analysis = result if isinstance(result, tuple) else (result, {})
             local_id = str(local_id_raw) if local_id_raw else None
+            _link_to_playlist(local_id)  # first: the views read the lists again on "Completed"
             import_tracker.update(
                 tid,
                 status="Completed",
@@ -5359,8 +5399,6 @@ async def import_paths(r: ImportPathsReq):
                 key=analysis.get("key") if isinstance(analysis, dict) else None,
             )
             counters["imported"] += 1
-            if local_id and group_into_playlist:
-                collected_track_ids.append(local_id)
         except Exception as exc:
             logger.warning("[Drop] Import failed for %s: %s", f, exc)
             import_tracker.update(tid, status="Failed", progress=100, error=str(exc))
@@ -5369,40 +5407,6 @@ async def import_paths(r: ImportPathsReq):
             with contextlib.suppress(AttributeError):
                 del threading.current_thread()._lms_import_tid  # type: ignore[attr-defined]  # deliberate per-thread tag; threading.Thread has no slot for it
 
-    def _bundle_into_playlist():
-        """After all files are processed, drop them into a single playlist."""
-        if not group_into_playlist or not playlist_name:
-            return
-        try:
-            # Find or create playlist (avoid creating duplicates of same name at ROOT)
-            pid = None
-            for p in db.playlists:
-                if p.get("Name") == playlist_name:
-                    pid = str(p.get("ID"))
-                    break
-            if not pid and hasattr(db, "create_playlist"):
-                node = db.create_playlist(playlist_name, "ROOT", is_folder=False)
-                pid = str(node.get("ID")) if isinstance(node, dict) else str(node)
-            if not pid:
-                logger.warning("[Drop] Could not create playlist '%s'", playlist_name)
-                return
-            for tid_local in collected_track_ids:
-                try:
-                    db.add_track_to_playlist(pid, tid_local)
-                    counters["linked"] += 1
-                except Exception as exc:
-                    logger.debug(
-                        "[Drop] add_track_to_playlist(%s, %s) failed: %s", pid, tid_local, exc
-                    )
-            logger.info(
-                "[Drop] Bundled %d tracks into playlist '%s' (pid=%s)",
-                counters["linked"],
-                playlist_name,
-                pid,
-            )
-        except Exception as exc:
-            logger.warning("[Drop] Playlist bundling failed: %s", exc)
-
     def _run():
         _resolve_cached.cache_clear()
         for f, tid in queued:
@@ -5410,7 +5414,6 @@ async def import_paths(r: ImportPathsReq):
                 _process_one(f, tid)
             except Exception as exc:
                 logger.warning("[Drop] worker error for %s: %s", f, exc)
-        _bundle_into_playlist()
         logger.info(
             "[Drop] import-paths complete: imported=%d skipped=%d linked=%d playlist=%r",
             counters["imported"],

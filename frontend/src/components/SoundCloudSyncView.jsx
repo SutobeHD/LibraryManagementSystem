@@ -32,6 +32,7 @@ import MatchInspectorModal from './MatchInspectorModal';
 import SyncResultsPanel from './SyncResultsPanel';
 import { SC_SYNC_TIMEOUT_MS } from '../config/constants';
 import { confirmModal } from './ConfirmModal';
+import { announcePlaylistsChanged } from '../utils/libraryEvents';
 import { log } from '../utils/log';
 import { playlistDownloadText } from '../utils/scDownloadTask';
 import { trackCountLabel } from '../utils/syncResults';
@@ -476,6 +477,7 @@ const SoundCloudSyncView = () => {
                 toast.error('Sync fehlgeschlagen: ' + detail);
             }
         } finally {
+            announcePlaylistsChanged(); // also after an error: part of it may be written
             setSyncing(false);
             isBusy.current = false;
         }
@@ -552,6 +554,7 @@ const SoundCloudSyncView = () => {
                 toast.error('Sync-All fehlgeschlagen: ' + detail);
             }
         } finally {
+            announcePlaylistsChanged(); // also after an error: part of it may be written
             setSyncing(false);
             isBusy.current = false;
         }
@@ -608,6 +611,7 @@ const SoundCloudSyncView = () => {
                 toast.error('Zusammenführen fehlgeschlagen: ' + detail);
             }
         } finally {
+            announcePlaylistsChanged(); // also after an error: part of it may be written
             setSyncing(false);
             isBusy.current = false;
         }

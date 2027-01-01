@@ -17,7 +17,7 @@ import { loadListWithRetry } from '../utils/loadRetry';
 import { log } from '../utils/log';
 import { SEARCH_SYNTAX_HINT, filterTracks } from '../utils/trackSearch';
 import { labelPlaylistsSummary } from '../utils/labelPlaylists';
-import { onLibraryTracksChanged } from '../utils/libraryEvents';
+import { onLibraryTracksChanged, onPlaylistsChanged } from '../utils/libraryEvents';
 import { duplicatePlaylist } from '../utils/playlistCopy';
 import { refreshTracks } from '../utils/trackRefresh';
 import { libraryErrorText } from '../utils/xmlLibrary';
@@ -363,6 +363,28 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
             stop();
         };
     }, [selectedPlaylist, loadAllTracks]);
+
+    // Another view made or filled playlists (import, SoundCloud, artist playlists): read the
+    // tree and the open playlist again. Nodes keep their key, so open folders stay open.
+    useEffect(() => {
+        if (!libraryStatus?.loaded) return undefined;
+        let current = true;
+        const stop = onPlaylistsChanged(() => {
+            loadTree();
+            if (!selectedPlaylist) return;
+            api.get(`/api/playlist/${selectedPlaylist.ID}/tracks?_=${Date.now()}`)
+                .then((res) => {
+                    if (!current) return;
+                    setTracks(res.data);
+                    setPlaylistFailed(false);
+                })
+                .catch((err) => console.error('[PlaylistBrowser] playlist reload failed', err));
+        });
+        return () => {
+            current = false;
+            stop();
+        };
+    }, [libraryStatus?.loaded, selectedPlaylist, loadTree]);
 
     const handleSelectCollection = () => {
         setSelectedPlaylist(null);
