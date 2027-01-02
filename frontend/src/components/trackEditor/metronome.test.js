@@ -208,6 +208,31 @@ test('a grid that is moved while it clicks: every beat once, at its new place', 
     near([sounding().at(-1).at], [101.27]);
 });
 
+test('beats at uneven distances: none is taken for an echo of the one before', () => {
+    // From a real grid: 180 ms after a beat comes one that is 380 ms before the next.
+    const beats = [0.1, 0.65, 0.83, 1.21, 1.6].map((time, i) => ({ time, isDownbeat: !i }));
+    const { player, run, sounding } = setup(beats);
+    player.play();
+    run(1.7);
+    near(
+        sounding().map((c) => c.at),
+        [100.1, 100.65, 100.83, 101.21, 101.6]
+    );
+});
+
+test('a grid that moves on by more than the clicks are planned ahead: no second click', () => {
+    const { player, run, state, metronome, sounding } = setup(even(120, 100));
+    player.play();
+    run(0.505);
+    state.beats = even(120, 100, 0.2);
+    metronome.update();
+    run(0.8);
+    near(
+        sounding().map((c) => c.at),
+        [100, 100.5, 101.2]
+    );
+});
+
 test('no grid, switched on while it plays, a page that stood still', () => {
     const { player, context, run, state, metronome, sounding } = setup([]);
     player.play();

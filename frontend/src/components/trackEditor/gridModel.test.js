@@ -172,6 +172,13 @@ test('grid: beats only Rekordbox may keep are left out of an edit', () => {
     assert.equal(shiftGrid(shiftGrid(odd, 1, END).items, -1, END).items, odd);
 });
 
+test('grid: a second grid behind the first is left out of an edit', () => {
+    // One real file holds a whole grid and after it another one that starts at 0 again.
+    const both = [...GRID, ...even(54, 167, 7, 3)];
+    assert.deepEqual(shiftGrid(both, 10, END).items, shiftGrid(GRID, 10, END).items);
+    assert.equal(shiftGrid(shiftGrid(both, 10, END).items, -10, END).items, both);
+});
+
 test('grid: the last beat ends with the track', () => {
     assert.equal(gridEnd(200, 200.7), 200_699);
     assert.equal(gridEnd(0, 200.7), 200_699);

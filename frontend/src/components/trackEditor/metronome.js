@@ -44,10 +44,16 @@ export function createMetronome({ player, getBeats, getEnd, timers = globalThis 
     let planned = [];
     // Track time of the last click that was heard since the last jump.
     let heard = null;
+    // The same, from a change of the grid until the next click is heard, else null.
+    let heardBefore = null;
 
     const settle = () => {
         const now = context.currentTime;
-        for (const click of planned) if (click.at <= now) heard = click.time;
+        for (const click of planned) {
+            if (click.at > now) continue;
+            heard = click.time;
+            heardBefore = null;
+        }
         planned = planned.filter((click) => click.at > now);
     };
     const cancel = () => {
@@ -71,9 +77,9 @@ export function createMetronome({ player, getBeats, getEnd, timers = globalThis 
     // A grid that moved on a little would click twice for the same beat.
     const isEcho = (beats, i) => {
         const near = beats[i + 1] ?? beats[i - 1];
-        if (heard === null || !near) return false;
+        if (heardBefore === null || !near) return false;
         const gap = Math.abs(near.time - beats[i].time);
-        return Math.abs(beats[i].time - heard) < gap / 2;
+        return Math.abs(beats[i].time - heardBefore) < gap / 2;
     };
 
     const plan = () => {
@@ -83,6 +89,7 @@ export function createMetronome({ player, getBeats, getEnd, timers = globalThis 
         if (offset === null || Math.abs(now - position - offset) > JUMP_S) {
             cancel();
             heard = null;
+            heardBefore = null;
             offset = now - position;
             from = position - EDGE_S;
         }
@@ -113,6 +120,7 @@ export function createMetronome({ player, getBeats, getEnd, timers = globalThis 
         update: () => {
             if (offset === null) return;
             cancel();
+            heardBefore = heard;
             from = player.currentTime - EDGE_S;
             plan();
         },
