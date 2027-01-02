@@ -48,6 +48,7 @@ const real = {
     useState: React.useState,
     useLayoutEffect: React.useLayoutEffect,
     useEffect: React.useEffect,
+    useSyncExternalStore: React.useSyncExternalStore,
 };
 const realJsx = jsxRuntimes.map((runtime) => ({ ...runtime }));
 let seeds = [];
@@ -75,6 +76,9 @@ before(async () => {
     React.useEffect = (effect) => {
         if (cleanups) cleanups.push(effect());
     };
+    // The analysis bar names no snapshot for the server, where React wants one.
+    React.useSyncExternalStore = (subscribe, snapshot) =>
+        real.useSyncExternalStore(subscribe, snapshot, snapshot);
     for (const runtime of jsxRuntimes) {
         for (const name of ['jsx', 'jsxs', 'jsxDEV']) {
             const make = runtime[name];
@@ -116,6 +120,11 @@ before(async () => {
         ],
     });
     const { renderToStaticMarkup } = await import('react-dom/server');
+    // lastPlaylist.js listens on `window` while it loads; with one around for longer,
+    // react-hot-toast would take this for a browser and ask for `document`.
+    globalThis.window = new EventTarget();
+    await vite.ssrLoadModule('/src/utils/lastPlaylist.js');
+    delete globalThis.window;
     const { default: Browser } = await vite.ssrLoadModule('/src/components/PlaylistBrowser.jsx');
 
     const { default: TrackTable } = await vite.ssrLoadModule('/src/components/TrackTable.jsx');
