@@ -7,3 +7,5 @@
     downloaded again because its length was rounded.
   - Fixed: after a converted file was renamed or replaced by a purchased one,
     the download and the "Low quality" list still went by the old file.
+  - Fixed: a track whose MP3 inside a WAV breaks off early was linked instead
+    of downloaded, and a large cover counted as audio quality.

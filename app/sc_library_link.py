@@ -32,6 +32,9 @@ MIN_GOOD_ESTIMATED_KBPS = 251
 #: The same for AAC, whose rate is taken from size and length: a file made at 256 kbps comes
 #: out a little lower or higher (248 and up in a real library, AAC 160 with a cover at 205).
 MIN_GOOD_AAC_KBPS = 240
+#: Part of its size an MP3 inside a WAV may lack: of one with a variable rate the header
+#: holds an average or what the encoder aimed at.
+LOSSY_WAV_SLACK = 0.03
 #: Files whose row holds the PCM rate (1411/1536) whatever the file really has.
 AAC_EXTS = frozenset({".m4a", ".mp4", ".aac"})
 #: ``.m4a`` is not here: AAC or ALAC. ALAC passes on its real rate (``_checked``).
@@ -78,13 +81,14 @@ def _checked(hit: LibraryHit, origin: Origin | None) -> LibraryHit | None:
         wav = probe.wav_audio(path)
         if wav is None:
             return None
+        whole = wav.byte_rate * (hit.length_s - LENGTH_TOLERANCE_S)
+        if wav.audio_bytes < whole * (1 - LOSSY_WAV_SLACK if wav.lossy else 1):
+            return None
         if wav.lossy:
             rate = round(wav.audio_bytes * 8 / hit.length_s / 1000)
             if rate < MIN_GOOD_ESTIMATED_KBPS:
                 return None
             hit = replace(hit, bitrate=rate, lossy_audio=True)
-        elif wav.audio_bytes < wav.byte_rate * (hit.length_s - LENGTH_TOLERANCE_S):
-            return None
     elif not hit.lossless and hit.bitrate < MIN_GOOD_KBPS:
         return None
     if origin is None:
@@ -175,7 +179,8 @@ class LibraryIndex:
 
         The origins are brought up to date first (``origins.sync``): a record goes by the
         audio, so neither a purchased file in the place of a converted one nor a converted
-        file with new tags or a new name counts as the other.
+        file with new tags or a new name counts as the other. A file that is not there now
+        stays a miss, also when its drive comes back before ``find``.
         """
         new = {h.track_id: h for h in hits if h.track_id not in self._judged}
         if not new:
@@ -184,13 +189,14 @@ class LibraryIndex:
 
         self._judged.update(dict.fromkeys(new))
         try:
-            known = scanner.library_origins(
+            there = {tid: h for tid, h in new.items() if h.path.is_file()}
+            known = scanner.origins_now(
                 [
-                    {"ID": h.track_id, "path": str(h.path), "TotalTime": h.length_s}
-                    for h in new.values()
+                    {"ID": tid, "path": str(h.path), "TotalTime": h.length_s}
+                    for tid, h in there.items()
                 ]
             )
-            for tid, h in new.items():
+            for tid, h in there.items():
                 self._judged[tid] = _checked(h, known.get(store.path_key(str(h.path))))
         except Exception as exc:  # as in from_db: what was not looked at is downloaded
             logger.warning("[SC-DL] library files not checked: %s", exc)

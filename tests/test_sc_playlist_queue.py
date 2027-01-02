@@ -8,6 +8,7 @@ and a forced second click started a second download beside the running one.
 from __future__ import annotations
 
 import random
+import sqlite3
 import struct
 import threading
 import time
@@ -375,10 +376,12 @@ def test_an_aac_file_counts_with_its_real_rate(tmp_path, name, kbps, hit) -> Non
     assert (found.bitrate if found else None) == (kbps if hit else None)
 
 
-def _wav_bytes(tag: int, kbps: int, seconds: float) -> bytes:
+def _wav_bytes(tag: int, kbps: int, seconds: float, data_size: int | None = None) -> bytes:
+    """``data_size``: what the header says instead of the real amount of audio."""
     fmt = struct.pack("<4sIHHIIHH", b"fmt ", 16, tag, 2, 44100, kbps * 125, 1, 0)
     data = bytes(int(kbps * 125 * seconds))
-    body = b"WAVE" + fmt + struct.pack("<4sI", b"data", len(data)) + data
+    size = len(data) if data_size is None else data_size
+    body = b"WAVE" + fmt + struct.pack("<4sI", b"data", size) + data
     return b"RIFF" + struct.pack("<I", len(body)) + body
 
 
@@ -394,6 +397,47 @@ def test_an_mp3_inside_a_wav_counts_with_its_real_rate(tmp_path, tag, kbps, hit)
     if found is not None:
         assert found.lossless is (tag == 0x01)
         assert found.bitrate == kbps
+
+
+def _mp3_bytes(kbps: int, seconds: float, cover: int = 0) -> bytes:
+    """MP3 frames behind an ID3v2 tag that holds ``cover`` bytes."""
+    tag = b""
+    if cover:
+        tag = b"ID3\x03\x00\x00" + bytes(cover >> n & 0x7F for n in (21, 14, 7, 0)) + bytes(cover)
+    return tag + b"\xff\xfb\x90\x00" + bytes(int(kbps * 125 * seconds))
+
+
+@pytest.mark.parametrize(("kbps", "rate"), [(128, None), (320, 320)])
+def test_the_cover_of_an_mp3_named_wav_is_no_audio(tmp_path, kbps, rate) -> None:
+    index = _library(tmp_path, name="a.wav", Bitrate=1411, TotalTime=20.0)
+    (tmp_path / "a.wav").write_bytes(_mp3_bytes(kbps, 20.0, cover=400_000))
+    found = index.find(**{**_SC, "duration_ms": 20_000})
+    assert (found.bitrate if found else None) == rate
+
+
+def test_a_wav_named_file_that_is_only_a_tag_is_a_miss(tmp_path) -> None:
+    index = _library(tmp_path, name="a.wav", Bitrate=1411, TotalTime=10.0)
+    (tmp_path / "a.wav").write_bytes(_mp3_bytes(0, 0, cover=400_000)[:-4])
+    assert index.find(**{**_SC, "duration_ms": 10_000}) is None
+
+
+@pytest.mark.parametrize("data_size", [0, 0xFFFFFFFF])
+@pytest.mark.parametrize(("seconds", "hit"), [(20.0, True), (10.0, False)])
+def test_a_wav_whose_writer_left_the_size_open_counts_by_its_audio(
+    tmp_path, data_size, seconds, hit
+) -> None:
+    index = _library(tmp_path, name="a.wav", Bitrate=1411, TotalTime=20.0)
+    (tmp_path / "a.wav").write_bytes(_wav_bytes(0x01, 1411, seconds, data_size))
+    found = index.find(**{**_SC, "duration_ms": 20_000})
+    assert (found is not None and found.lossless) is hit
+
+
+@pytest.mark.parametrize(("part", "hit"), [(0.8, False), (0.98, True), (1.0, True)])
+def test_an_mp3_inside_a_wav_that_breaks_off_is_a_miss(tmp_path, part, hit) -> None:
+    """80 % of an MP3 320 is as large as a whole MP3 256; an average rate may be a bit off."""
+    index = _library(tmp_path, name="a.wav", Bitrate=1411, TotalTime=200.0)
+    (tmp_path / "a.wav").write_bytes(_wav_bytes(0x55, 320, 200.0 * part))
+    assert (index.find(**_SC) is not None) is hit
 
 
 @pytest.fixture
@@ -501,6 +545,40 @@ def test_an_original_beside_the_file_counts_without_a_record(tmp_path, origin_st
     assert _aiff_library(file).find(**_SC) is None
 
 
+def test_the_cover_of_an_original_beside_the_file_is_no_audio(tmp_path, origin_store) -> None:
+    file = _pcm(tmp_path / "a.aiff")
+    original = _mp3_bytes(128, 200.0, cover=4_000_000)
+    (tmp_path / "a.mp3.backup-20260501-100000").write_bytes(original)
+    assert _aiff_library(file).find(**_SC) is None
+    assert [r["kbps"] for r in store.all_origins().values()] == [128]
+
+
+def test_a_report_out_of_time_does_not_open_the_originals(
+    tmp_path, origin_store, monkeypatch
+) -> None:
+    """Thousands of them at the first report: then the rate goes by the whole size."""
+    file = _pcm(tmp_path / "a.aiff")
+    (tmp_path / "a.mp3.backup-20260501-100000").write_bytes(_mp3_bytes(128, 200.0, 4_000_000))
+    monkeypatch.setattr(origins, "DIGEST_BUDGET_S", -1.0)
+    known = scanner.library_origins([{"ID": "77", "path": str(file), "TotalTime": 200.0}])
+    assert [o.kbps for o in known.values()] == [288]
+
+
+def test_a_converted_file_that_was_away_a_moment_ago_stays_one(tmp_path, origin_store) -> None:
+    """The drive was off when the Low quality list asked, and is back for the download."""
+    file = _pcm(tmp_path / "a.aiff", seed=1)
+    origins.record(str(file), "77", origins.Origin("mp3", 128, "a.mp3"))
+    away = file.rename(tmp_path / "away.aiff")
+    track = {"ID": "77", "path": str(file), "TotalTime": 200.0}
+    scanner.library_origins([track])
+    scanner.build_report([track])
+    early = _aiff_library(file)
+    early.prepare([{"title": "Night Drive", "artist": "Lena K", "duration": 200_000}])
+    away.rename(file)
+    assert _aiff_library(file).find(**_SC) is None
+    assert early.find(**_SC) is None  # looked at while it was away
+
+
 def test_a_prepared_index_answers_without_reading_the_store_again(
     tmp_path, origin_store, monkeypatch
 ) -> None:
@@ -520,11 +598,18 @@ def test_a_prepared_index_answers_without_reading_the_store_again(
     assert len(reads) == 1
 
 
-def test_files_that_cannot_be_checked_are_downloaded(tmp_path, origin_store, monkeypatch) -> None:
-    def broken(*_a: Any) -> None:
-        raise RuntimeError("no answer")
+@pytest.mark.parametrize(
+    "error",
+    [RuntimeError("no answer"), sqlite3.OperationalError("database is locked"), OSError("gone")],
+    ids=["other", "locked", "unreadable"],
+)
+def test_files_that_cannot_be_checked_are_downloaded(
+    tmp_path, origin_store, monkeypatch, error
+) -> None:
+    def broken() -> None:
+        raise error
 
-    monkeypatch.setattr(scanner, "library_origins", broken)
+    monkeypatch.setattr(store, "all_origins", broken)
     index = _aiff_library(_pcm(tmp_path / "a.aiff"))
     index.prepare([{"title": "Night Drive", "artist": "Lena K", "duration": 200_000}])
     assert index.find(**_SC) is None

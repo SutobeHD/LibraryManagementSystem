@@ -185,6 +185,34 @@ def find_chunk(f: BinaryIO, size: int, order: str, wanted: bytes) -> tuple[int, 
     return None
 
 
+def without_tags(f: BinaryIO, size: int) -> tuple[int, int]:
+    """(start, end) of the file between ID3v2 in front and ID3v1 / APEv2 at the end.
+
+    Nothing but tags: ``end`` is not behind ``start``.
+    """
+    start, end = 0, size
+    while start + 10 <= end:
+        f.seek(start)
+        head = f.read(10)
+        if head[:3] != b"ID3":
+            break
+        length = 0
+        for b in head[6:10]:
+            length = (length << 7) | (b & 0x7F)
+        start += 10 + length + (10 if head[5] & 0x10 else 0)
+    if end - start >= 128:
+        f.seek(end - 128)
+        if f.read(3) == b"TAG":
+            end -= 128
+    if end - start >= 32:
+        f.seek(end - 32)
+        foot = f.read(32)
+        if foot[:8] == b"APETAGEX":
+            length, _count, flags = struct.unpack("<III", foot[12:24])
+            end -= length + (32 if flags & 0x80000000 else 0)
+    return start, end
+
+
 def _wav_is_lossy(f: BinaryIO) -> bool | None:
     """By the format tag of the ``fmt `` chunk; an MP3 that is only named ``.wav`` is lossy."""
     head = f.read(12)
@@ -206,7 +234,7 @@ class WavAudio:
     """What a ``.wav`` really holds."""
 
     lossy: bool
-    audio_bytes: int
+    audio_bytes: int  # without tags and cover
     byte_rate: int  # of the format chunk; 0 for an MP3 that is only named ``.wav``
 
 
@@ -220,16 +248,21 @@ def wav_audio(path: str) -> WavAudio | None:
             size = os.fstat(f.fileno()).st_size
             f.seek(0)
             if f.read(4) not in (b"RIFF", b"RF64"):
-                return WavAudio(True, size, 0)
+                start, end = without_tags(f, size)
+                return WavAudio(True, end - start, 0) if start < end else None
             fmt, data = (find_chunk(f, size, "<", name) for name in (b"fmt ", b"data"))
-            if fmt is None or data is None or not data[1]:
+            if fmt is None or data is None:
+                return None
+            # 0: the writer never came back to fill in the size. The audio runs to the end.
+            audio_bytes = data[1] or size - data[0]
+            if audio_bytes <= 0:
                 return None
             f.seek(fmt[0] + 8)
             byte_rate = int.from_bytes(f.read(4), "little")
     except (OSError, ValueError, struct.error) as e:
         logger.debug("quality: wav not readable (%s)", type(e).__name__)
         return None
-    return WavAudio(lossy, data[1], byte_rate) if byte_rate or lossy else None
+    return WavAudio(lossy, audio_bytes, byte_rate) if byte_rate or lossy else None
 
 
 def _ogg_is_lossy(f: BinaryIO) -> bool | None:

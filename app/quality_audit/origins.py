@@ -47,8 +47,9 @@ _pin_lock = threading.Lock()
 #: The digest reads this many windows spread over the audio, not the whole file.
 _WINDOWS = 8
 _WINDOW_BYTES = 8192
-#: Seconds one report may spend on digests: ~10 ms for a file that is not in the OS cache
-#: (PC 2026-12-18), 0.4 ms else. Reports only check changed files; a record the report
+#: Seconds one report may spend on opening files: a digest takes ~10 ms for a file that is
+#: not in the OS cache (PC 2026-12-18), 0.4 ms else, the tags of an original ~3.5 ms (past
+#: the budget its rate goes by the whole size, until the scan measures it). Reports only check changed files; a record the report
 #: writes itself gets its digest from ``pin()`` and is taken at its word until then.
 DIGEST_BUDGET_S = 1.0
 #: Seconds one ``pin()`` run may take; the next report's run goes on from there.
@@ -112,31 +113,6 @@ def _mdat(f: BinaryIO, size: int) -> tuple[int, int] | None:
     return best
 
 
-def _without_tags(f: BinaryIO, size: int) -> tuple[int, int]:
-    """(start, end) of the file between ID3v2 in front and ID3v1 / APEv2 at the end."""
-    start, end = 0, size
-    while start + 10 <= end:
-        f.seek(start)
-        head = f.read(10)
-        if head[:3] != b"ID3":
-            break
-        length = 0
-        for b in head[6:10]:
-            length = (length << 7) | (b & 0x7F)
-        start += 10 + length + (10 if head[5] & 0x10 else 0)
-    if end - start >= 128:
-        f.seek(end - 128)
-        if f.read(3) == b"TAG":
-            end -= 128
-    if end - start >= 32:
-        f.seek(end - 32)
-        foot = f.read(32)
-        if foot[:8] == b"APETAGEX":
-            length, _count, flags = struct.unpack("<III", foot[12:24])
-            end -= length + (32 if flags & 0x80000000 else 0)
-    return (start, end) if start < end else (0, size)
-
-
 def _audio_span(f: BinaryIO, size: int) -> tuple[int, int]:
     """(start, length) of the audio payload; a container it cannot walk counts whole."""
     f.seek(0)
@@ -149,7 +125,9 @@ def _audio_span(f: BinaryIO, size: int) -> tuple[int, int]:
     elif magic[4:8] == b"ftyp":
         span = _mdat(f, size)
     if span is None:
-        start, end = _without_tags(f, size)
+        start, end = probe.without_tags(f, size)
+        if start >= end:
+            return 0, size
         f.seek(start)
         span = _flac_frames(f, end, start) if f.read(4) == b"fLaC" else (start, end - start)
     return span if span is not None and span[1] > 0 else (0, size)
@@ -291,13 +269,28 @@ def forget(path: str) -> None:
     record(path, None, None)
 
 
+def _mp3_bytes(path: str) -> int | None:
+    """Size of an MP3 without tags and cover; None when it cannot be read or holds no more."""
+    try:
+        with open(path, "rb") as f:
+            start, end = probe.without_tags(f, os.fstat(f.fileno()).st_size)
+    except (OSError, struct.error) as e:
+        logger.debug("origins: size of the original not readable (%s)", type(e).__name__)
+        return None
+    return end - start if start < end else None
+
+
 def _beside(
-    path: str, listing: probe.DirListingCache, length_s: float | None = None
+    path: str,
+    listing: probe.DirListingCache,
+    length_s: float | None = None,
+    cut_tags: bool = True,
 ) -> Origin | None:
     """The lossy original lying beside a converted file as ``.backup-<ts>``.
 
     With ``length_s`` the bitrate is estimated from the size (a report must not start one
-    ffprobe per track), else ffprobe reads it.
+    ffprobe per track), else ffprobe reads it. ``cut_tags``: of an MP3 without its tags and
+    cover, which opens the file.
     """
     original = probe.find_lossy_original(path, listing)
     if original is None:
@@ -311,8 +304,10 @@ def _beside(
         if info.codec and probe.is_lossless_codec(info.codec):  # ALAC in an .m4a
             return None
         return Origin(info.codec or codec, info.bitrate_kbps, name)
-    sig = probe.file_signature(original)
-    kbps = round(sig[0] * 8 / length_s / 1000) if sig and length_s > 0 else None
+    size = _mp3_bytes(original) if cut_tags and ext == ".mp3" else None
+    if size is None:
+        size = (probe.file_signature(original) or (0, 0))[0]
+    kbps = round(size * 8 / length_s / 1000) if size and length_s > 0 else None
     if codec == "aac" and (kbps or 0) >= tiers.ALAC_MIN_KBPS:
         return None
     return Origin(codec, kbps, name)
@@ -410,7 +405,8 @@ def sync(
             if m is not None and (m["size"], m["mtime_ns"]) == sig:
                 origin = _from_source(m.get("source"))
             elif tiers.file_ext(path) in _LOSSLESS_CONTAINERS:
-                origin = _beside(path, listing, float(t.get("TotalTime") or 0.0))
+                length_s = float(t.get("TotalTime") or 0.0)
+                origin = _beside(path, listing, length_s, cut_tags=time.monotonic() < deadline)
             else:
                 origin = None
         if origin is not None:
@@ -420,7 +416,7 @@ def sync(
         digest = digests.get(path) or (row["digest"] if row is not None else None)
         if row is not None and same and _unproven(sig, row):
             digest = None
-            if _beside(path, listing, float(t.get("TotalTime") or 0.0)) is None:
+            if _beside(path, listing, float(t.get("TotalTime") or 0.0), cut_tags=False) is None:
                 sig = (row["size"], row["mtime_ns"])  # nothing ties the new audio to the record
         new = _row(path, tid or (row or {}).get("track_id"), sig, origin, digest)
         if new != rows.get(key):
@@ -429,6 +425,27 @@ def sync(
         store.put_origins(puts)
     except (sqlite3.Error, OSError) as e:  # this report is right without them
         logger.warning("origins: %d records not written err=%s", len(puts), e)
+    return out
+
+
+def unreachable(
+    tracks: Iterable[dict[str, Any]],
+    signature: Callable[[str], Signature | None],
+    is_stream: Callable[[str], bool],
+) -> dict[str, Origin]:
+    """``{path key: origin}`` recorded for library files that cannot be reached (drive off).
+
+    ``sync`` leaves them out: it goes by the file that is there. Here the last word on the
+    path stands.
+    """
+    rows = store.all_origins()
+    out: dict[str, Origin] = {}
+    for t in tracks:
+        path = str(t.get("path") or "")
+        key = store.path_key(path)
+        origin = _origin(rows.get(key))
+        if origin is not None and not is_stream(path) and signature(path) is None:
+            out[key] = origin
     return out
 
 
@@ -468,8 +485,7 @@ def limiting_kbps(known: Mapping[str, Origin]) -> dict[str, int]:
     For lists that go by the library row's bitrate: the row carries the real rate of the
     new file (1411 for an AIFF), which says nothing about an MP3 128 inside it. An MP3
     always counts. Another codec only in tier C or D: AAC 256 is no low quality, though
-    below a threshold meant for MP3 (320). ``known``: what ``scanner.library_origins`` found
-    for the files as they are now.
+    below a threshold meant for MP3 (320). ``known``: what ``scanner.library_origins`` found.
     """
     return {
         key: int(origin.kbps)
