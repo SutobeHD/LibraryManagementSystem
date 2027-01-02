@@ -4014,8 +4014,9 @@ Window event for library rows a Utilities tool or an import (useAnnounceImports)
 - `announceLibraryTracksChanged()` — Tells every listener that library rows changed or were added.
 - `onLibraryTracksChanged()` — Calls `handler(changes)` on every announcement; `changes` is an empty list when the announcer did n…
 - `reloadOnLibraryTracksChanged()` — Re-reads the one item a view has open (the Artist Hub's artist page) on every announcement, and not…
-- `LIBRARY_SWITCHED_EVENT()`
-- `announceLibrarySwitched()` — Tells the App that another library is open now, or none: Settings > Library switched the mode ('xml…
+- `PLAYLISTS_CHANGED_EVENT()`
+- `announcePlaylistsChanged()` — Tells the Library view that another view made playlists or filled them: an import into a playlist (…
+- `announceLibrarySwitched()` — export const onPlaylistsChanged = (handler) => { const listener = () => handler(); window.addEventL…
 
 ### `frontend/src/utils/libraryEvents.test.js`
 
@@ -7437,6 +7438,24 @@ Import dedup — ``/api/library/import-paths``, ``/api/library/scan-folder`` and
 - `test_is_known_sees_a_track_added_after_an_earlier_call()` — The folder watcher calls ``_is_known_audio_path(path)`` between batches,
 - `test_track_id_for_path_keeps_the_first_match()`
 - `test_unresolvable_path_falls_back_to_the_raw_string()`
+
+### `tests/test_import_playlist_target.py`
+
+Folder drop into a playlist — ``group_into_playlist`` of ``/api/library/import-paths``.
+
+- `Library` — The facade ``main.db`` in one mode, with playlists the tests plant.
+- `  Library.plant()`
+- `  Library.add_track()`
+- `  Library.named()`
+- `  Library.members()`
+- `lib()`
+- `test_a_folder_or_smart_list_of_that_name_is_not_used()`
+- `test_a_playlist_inside_a_folder_is_used()`
+- `test_the_top_level_playlist_wins()`
+- `test_a_track_is_in_the_playlist_before_its_task_ends()`
+- `test_no_usable_file_no_playlist()`
+- `test_only_added_tracks_are_counted_and_none_twice()`
+- `test_a_failing_playlist_does_not_fail_the_import()`
 
 ### `tests/test_import_tracker.py`
 

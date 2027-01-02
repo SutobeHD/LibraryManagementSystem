@@ -8,6 +8,7 @@ import {
     isRekordboxRunning,
     syncProjection,
 } from './artistHubApi';
+import { announcePlaylistsChanged } from '../../utils/libraryEvents';
 import { formatNumber, pluralise } from './mergeCopy';
 
 /**
@@ -112,7 +113,9 @@ const ProjectionPanel = ({ refreshToken }) => {
         setSyncing(true);
         setBlocked('');
         try {
-            const data = await syncProjection({ isCancelled: () => closedRef.current });
+            // Not cancelled on close: the Library view must still hear of the new playlists.
+            const data = await syncProjection();
+            if (data) announcePlaylistsChanged();
             if (closedRef.current || !data) return;
             setReport(data);
             const summary = deltaLine(data);

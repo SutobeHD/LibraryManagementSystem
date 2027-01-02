@@ -42,6 +42,24 @@ export const reloadOnLibraryTracksChanged = (item, reload) =>
         if (item) reload(item);
     });
 
+export const PLAYLISTS_CHANGED_EVENT = 'lms:playlists-changed';
+
+/**
+ * Tells the Library view that another view made playlists or filled them: an import into
+ * a playlist (useAnnounceImports), SoundCloud sync and merge, the artist playlists. Apart
+ * from "tracks changed", so a batch of known files does not re-read the whole track list.
+ */
+export const announcePlaylistsChanged = () => {
+    window.dispatchEvent(new CustomEvent(PLAYLISTS_CHANGED_EVENT));
+};
+
+/** Calls `handler()` on every announcement. Returns the function that stops it. */
+export const onPlaylistsChanged = (handler) => {
+    const listener = () => handler();
+    window.addEventListener(PLAYLISTS_CHANGED_EVENT, listener);
+    return () => window.removeEventListener(PLAYLISTS_CHANGED_EVENT, listener);
+};
+
 export const LIBRARY_SWITCHED_EVENT = 'lms:library-switched';
 
 /**

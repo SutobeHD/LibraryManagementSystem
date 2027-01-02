@@ -608,6 +608,7 @@
 | `tests/test_import_convert.py` | Convert on import (``app/import_convert.py``) + the converter helpers it reuses. |
 | `tests/test_import_cover_restart.py` | An imported track keeps its cover in the app after a restart. |
 | `tests/test_import_dedup.py` | Import dedup — ``/api/library/import-paths``, ``/api/library/scan-folder`` and |
+| `tests/test_import_playlist_target.py` | Folder drop into a playlist — ``group_into_playlist`` of ``/api/library/import-paths``. |
 | `tests/test_import_tracker.py` | Tests for app/import_tracker.py — live import-progress tracker. |
 | `tests/test_library_analysis.py` | Tests for scripts/library_analysis.py on a synthetic atlas and a handful of tracks. |
 | `tests/test_library_artwork.py` | One artwork resolver for the app and the stick (`app/library_artwork.py`). |
