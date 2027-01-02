@@ -105,26 +105,31 @@ Implements OAuth 2.1 + PKCE:
 
 | Crate | Version | Purpose |
 |-------|---------|---------|
-| `tauri` | 2.2 | Desktop framework, window management, Tauri IPC |
-| `tauri-plugin-shell` | — | Sidecar spawn (`app.shell().sidecar("rb-backend")` in `main.rs`) + the frontend's `plugin:shell\|open` command for external links (`utils/openExternal.js`, capability `shell:allow-open`; Cargo.lock resolves 2.3.5). `open::that()` is the separate `open` crate below |
-| `cpal` | — | Cross-platform audio output (device abstraction) |
-| `symphonia` | — | Audio decoding: MP3, FLAC, WAV, ALAC, ISOMP4 |
-| `rustfft` | — | FFT computation for waveform analysis |
-| `rubato` | — | Sample rate conversion (resampling) |
-| `ringbuf` | — | Lock-free ring buffer for audio sample queue |
-| `crossbeam-channel` | — | Multi-producer/consumer channels for audio threads |
-| `memmap2` | — | Memory-mapped file reading (zero-copy) |
-| `hound` | — | WAV file read/write |
-| `lofty` | — | Audio metadata: ID3, FLAC, ALAC, AIFF tags |
-| `sha2` | — | SHA256 for PKCE code challenge |
-| `base64` | — | Base64url encoding for PKCE |
-| `rand` | — | Cryptographic random for PKCE code verifier |
-| `tokio` | — | Async runtime |
-| `serde` / `serde_json` | — | Serialization for IPC types and payloads |
-| `reqwest` | — | HTTP client for OAuth token exchange |
-| `open` | — | Open URLs in system browser |
+| `tauri` | 2.11 | Desktop framework, window management, Tauri IPC |
+| `tauri-plugin-shell` | 2.2 | Sidecar spawn (`app.shell().sidecar("rb-backend")` in `main.rs`) + the frontend's `plugin:shell\|open` command for external links (`utils/openExternal.js`, capability `shell:allow-open`; Cargo.lock resolves 2.3.5). `open::that()` is the separate `open` crate below |
+| `tauri-plugin-dialog` | 2 | Native file/folder pickers (`open { directory: true }`, save dialogs) |
+| `tauri-plugin-fs` | 2 | Binary writes (`writeFile`) + folder creation (`mkdir`) from the frontend |
+| `cpal` | 0.15 | Cross-platform audio output (device abstraction) |
+| `symphonia` | 0.5 | Audio decoding: MP3, FLAC, WAV, ALAC, ISOMP4 (features in `[dependencies.symphonia]`) |
+| `rustfft` | 6.1 | FFT computation for waveform analysis |
+| `ringbuf` | 0.3 | Lock-free ring buffer for audio sample queue |
+| `memmap2` | 0.9 | Memory-mapped file reading (zero-copy) |
+| `hound` | 3.5 | WAV file read/write |
+| `lofty` | 0.21 | Audio metadata: ID3, FLAC, ALAC, AIFF tags |
+| `sha2` | 0.10 | SHA256 for PKCE code challenge |
+| `base64` | 0.22 | Base64url encoding for PKCE |
+| `rand` | 0.9 | Cryptographic random for PKCE code verifier |
+| `url` | 2 | OAuth URL building + redirect parsing (`soundcloud_client.rs`) |
+| `tokio` | 1 | Async runtime (features `rt-multi-thread`, `macros`, `time`, `sync`, `io-util`, `fs`) |
+| `serde` / `serde_json` | 1.0 | Serialization for IPC types and payloads |
+| `reqwest` | 0.12 | HTTP client for OAuth token exchange |
+| `open` | 5 | Open URLs in system browser |
+| `dotenvy` | 0.15 | Loads `.env` at startup (`main.rs`) |
+| `thiserror` | 2 | Typed error enums (`ScError` in `soundcloud_client.rs`) |
 | `log` | 0.4 | Logging facade. `log::info!`, `log::warn!`, `log::error!`. Backend is `env_logger` (initialised at the top of `fn main()` with `LevelFilter::Info`, RUST_LOG-overridable). The crate has zero `println!` / `eprintln!` outside `#[cfg(test)]` except one documented fatal-exit path in `main.rs`. |
 | `env_logger` | 0.11 | Logger backend for the `log` facade. Writes to stderr with timestamps + module path. |
+
+Sample-rate conversion: no resampler crate. `rubato` + `crossbeam-channel` removed in HANDOVER Phase 2.12; `audio/engine.rs` only warns on file/device SR mismatch.
 
 ---
 

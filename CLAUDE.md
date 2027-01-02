@@ -30,7 +30,7 @@ Three stacks under one roof:
 |---|---|---|
 | **Frontend** | React 18 + Vite 7 + Tailwind 3 + axios + wavesurfer.js | `frontend/` |
 | **Backend (sidecar)** | Python 3.10+ FastAPI on port 8000 | `app/` |
-| **Desktop wrapper** | Tauri 2 + Rust (cpal/symphonia/rubato native audio) | `src-tauri/` |
+| **Desktop wrapper** | Tauri 2 + Rust (cpal/symphonia native audio) | `src-tauri/` |
 | **External** | FFmpeg in PATH | system |
 
 The Tauri wrapper boots a bundled Python sidecar (`backend_entry.py` / `backend.spec`) and a Vite-served React frontend. Browser dev mode also works (`npm run dev:full`).
