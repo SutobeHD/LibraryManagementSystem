@@ -9,7 +9,6 @@ the answer has to show that, the frontend tells the user.
 from __future__ import annotations
 
 import asyncio
-import re
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -152,14 +151,6 @@ def test_xml_double_shows_as_a_shorter_list(xml: RekordboxDB, auth_token: dict[s
     assert _ids(auth_token, _create(auth_token, ["3", "1", "3"])) == ["3", "1"]
 
 
-def _copy_gap_ms() -> int:
-    """The pause the frontend keeps between two create calls."""
-    js = Path(__file__).parents[1] / "frontend" / "src" / "utils" / "playlistCopy.js"
-    found = re.search(r"PLAYLIST_COPY_GAP_MS = (\d+);", js.read_text(encoding="utf-8"))
-    assert found
-    return int(found.group(1))
-
-
 def _walk(nodes: list[dict[str, Any]], parent: str = "") -> list[tuple[str, str, str]]:
     """(id, name, name of the parent) of every node, in tree order."""
     rows: list[tuple[str, str, str]] = []
@@ -172,18 +163,13 @@ def _walk(nodes: list[dict[str, Any]], parent: str = "") -> list[tuple[str, str,
 def test_xml_folder_copy_gets_distinct_ids(
     xml: RekordboxDB, auth_token: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """XML ids are ``pl_<ms>``; Python's clock on Windows moves in steps of 15.6 ms."""
-    now = 1_800_000_000.0
-    step = 1 / 64
+    """XML ids start at ``pl_<ms>``; here every create call falls into one clock step."""
     clock = SimpleNamespace(
-        time=lambda: now // step * step, monotonic=time.monotonic, sleep=time.sleep
+        time=lambda: 1_800_000_000.0, monotonic=time.monotonic, sleep=time.sleep
     )
     monkeypatch.setattr(database, "time", clock)
-    gap = _copy_gap_ms() / 1000
 
     def create(name: str, parent: str, kind: str) -> str:
-        nonlocal now
-        now += gap
         if kind != "4":
             return _create(auth_token, ["1", "2"], name=name, parent_id=parent, type=kind)
         body = {"name": name, "parent_id": parent, "criteria": {"conditions": []}}

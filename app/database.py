@@ -1329,12 +1329,20 @@ class RekordboxXMLDB:
         logger.info(f"Added track {tid} to XML library.")
         return tid
 
+    def _holder_of_playlist_id(self, pid: str) -> Any:
+        """The node with this id, or the track list kept under it; ``None`` = the id is free.
+
+        A list that is no longer in the tree can still have its tracks here.
+        """
+        node = self.find_playlist(pid)
+        return node if node is not None else self.playlists_tracks.get(pid)
+
     def create_playlist(self, name, parent_id="ROOT", is_folder=False):
         """Create a new playlist node in the XML library.
         Type "1" = playlist (holds tracks), Type "0" = folder (holds children).
         """
         self._require_open()
-        pid = self._new_id(self.find_playlist, "pl_")
+        pid = self._new_id(self._holder_of_playlist_id, "pl_")
         node = {
             "ID": pid,
             "Name": name,
@@ -1535,7 +1543,7 @@ class RekordboxXMLDB:
                   "conditions": [{"Field": "8", "Operator": "0", "ValueLeft": "120", "ValueRight": "130", "ValueUnit": "0"}]}
         """
         self._require_open()
-        pid = self._new_id(self.find_playlist, "pl_")
+        pid = self._new_id(self._holder_of_playlist_id, "pl_")
         node = {
             "ID": pid,
             "Name": name,

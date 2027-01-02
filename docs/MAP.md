@@ -760,6 +760,7 @@
 | `tests/test_xml_cleaner_source.py` | XML Cleaner index: exact byte ranges, refused files, repaired characters. |
 | `tests/test_xml_generator.py` | Tests for app/xml_generator.py — Rekordbox collection XML export. |
 | `tests/test_xml_library_load.py` | Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``). |
+| `tests/test_xml_library_new_ids.py` | A new list or track of an XML library never gets an id that is in use. |
 | `tests/test_xml_library_open.py` | Opening an XML library: a mode switch that loads nothing, and songs that wait for a library. |
 | `tests/test_xml_library_roundtrip.py` | Saving an XML library loses nothing (``RekordboxXMLDB.load_xml`` / ``_write_xml``). |
 | `tests/test_xml_library_safe.py` | The XML library file is never lost: forbidden characters, crashes, other programs, /new. |

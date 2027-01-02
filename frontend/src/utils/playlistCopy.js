@@ -10,12 +10,6 @@ export const PLAYLIST_COPY_TIMEOUT_MS = 20 * 60_000;
 export const PLAYLIST_COPY_TOAST_MS = 12_000;
 /** More names than this would fill the screen; the rest is counted. */
 export const PLAYLIST_COPY_MAX_NAMES = 10;
-/**
- * Pause before each create call. It dates from when calls close together could give two nodes
- * of the XML library one id. That can no longer happen: `_new_id` in `app/database.py` gives
- * every node an id of its own. The pause is only a leftover and may go.
- */
-export const PLAYLIST_COPY_GAP_MS = 40;
 
 let running = false;
 
@@ -58,8 +52,7 @@ const readTrackIds = async (api, pid, sleep) => {
 };
 
 /** POST one create route. @returns {Promise<string>} the new id; throws with a readable text. */
-const create = async ({ api, sleep, run }, url, body) => {
-    await sleep(PLAYLIST_COPY_GAP_MS);
+const create = async ({ api, run }, url, body) => {
     let res;
     try {
         res = await api.post(url, body, { timeout: PLAYLIST_COPY_TIMEOUT_MS });
@@ -150,8 +143,7 @@ const copyNode = async (node, name, parentId, ctx) => {
  * @param {object} [options]
  * @param {(text: string) => void} [options.onStart] called once the copy begins, with a text
  *   to show: a list of 355 tracks took 35 s
- * @param {(ms: number) => Promise<void>} [options.sleep] pause between read attempts and
- *   create calls, for tests
+ * @param {(ms: number) => Promise<void>} [options.sleep] pause between read attempts, for tests
  * @returns {Promise<null | {type: 'success'|'info'|'error', text: string, duration?: number,
  *   reload: boolean, error?: Error}>} the toast to show and whether the tree has to be read
  *   again; `null` while another copy still runs

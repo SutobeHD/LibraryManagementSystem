@@ -4084,7 +4084,6 @@ playerState: which play / pause events of the <audio> element set the button, an
 "Duplizieren" in the playlist tree: a copy with the same content, or a text that says what is missing.
 
 - `PLAYLIST_COPY_TOAST_MS()` — export const PLAYLIST_COPY_TIMEOUT_MS = 20 * 60_000;
-- `PLAYLIST_COPY_GAP_MS()` — export const PLAYLIST_COPY_MAX_NAMES = 10; /** Pause before each create call.
 - `duplicatePlaylist()` — Copies a playlist, an app smart list or a folder with everything in it next to the original, as "<n…
 
 ### `frontend/src/utils/playlistCopy.test.js`
@@ -8462,7 +8461,7 @@ Tests for app/playcount_sync.py — USB <-> PC play-count sync engine.
 - `test_live_list_inside_a_new_folder()`
 - `test_xml_keeps_order()`
 - `test_xml_double_shows_as_a_shorter_list()`
-- `test_xml_folder_copy_gets_distinct_ids()` — XML ids are ``pl_<ms>``; Python's clock on Windows moves in steps of 15.6 ms.
+- `test_xml_folder_copy_gets_distinct_ids()` — XML ids start at ``pl_<ms>``; here every create call falls into one clock step.
 
 ### `tests/test_playlist_entry_actions.py`
 
@@ -11161,6 +11160,19 @@ Loading an XML library is all or nothing (``RekordboxXMLDB.load_xml``).
 - `test_unload_leaves_no_playlist_an_edit_could_change()`
 - `test_imports_without_a_library_file_start_one()`
 - `test_labels_and_albums_follow_the_open_library()`
+
+### `tests/test_xml_library_new_ids.py`
+
+A new list or track of an XML library never gets an id that is in use.
+
+- `db()` — An empty XML library; the clock stands still.
+- `test_new_lists_and_tracks_of_one_clock_step_stay_apart()`
+- `test_an_id_held_only_by_the_track_lists_is_not_given_again()`
+- `test_a_handed_in_track_id_is_kept_and_not_given_again()`
+- `test_an_id_from_a_saved_library_is_not_given_again()`
+- `test_an_xml_import_adds_every_track()` — ``import_library`` adds track after track, many in one clock step.
+- `test_many_new_lists_of_one_clock_step_get_consecutive_ids()`
+- `test_a_clock_set_back_does_not_give_an_id_twice()`
 
 ### `tests/test_xml_library_open.py`
 

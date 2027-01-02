@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-    PLAYLIST_COPY_GAP_MS,
     PLAYLIST_COPY_MAX_NAMES,
     PLAYLIST_COPY_TIMEOUT_MS,
     duplicatePlaylist,
@@ -333,28 +332,28 @@ const mixedFolder = () =>
         folder('3', 'Empty', []),
     ]);
 
-test('ids made from a clock with 15.6 ms steps stay distinct', async () => {
-    // app/database.py: pl_<ms>. Only the pauses of the helper move this clock.
-    let now = 1_000_000;
-    const ids = [];
-    const api = fakeApi({
-        onPost: () => {
-            const id = `pl_${Math.floor(Math.floor(now / 15.625) * 15.625)}`;
-            ids.push(id);
-            return { data: { status: 'success', id } };
-        },
-    });
+test('a folder is copied without a wait before the create calls', async () => {
+    const api = fakeApi();
     const waits = [];
     const r = await duplicatePlaylist(mixedFolder(), api, {
         sleep: async (ms) => {
             waits.push(ms);
-            now += ms;
         },
     });
     assert.equal(r.type, 'success');
-    assert.equal(ids.length, 7);
-    assert.equal(new Set(ids).size, 7);
-    assert.deepEqual(waits, Array(7).fill(PLAYLIST_COPY_GAP_MS));
+    assert.deepEqual(
+        api.posts.map(({ body }) => [body.name, body.parent_id]),
+        [
+            ['F (Kopie)', 'ROOT'],
+            ['S1', 'new1'],
+            ['S2', 'new1'],
+            ['Sub', 'new1'],
+            ['S3', 'new4'],
+            ['A', 'new4'],
+            ['Empty', 'new1'],
+        ]
+    );
+    assert.deepEqual(waits, []);
 });
 
 test('an id that comes back twice stops the copy and is no success', async () => {
