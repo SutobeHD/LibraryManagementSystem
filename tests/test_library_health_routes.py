@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import random
+import struct
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -113,7 +115,7 @@ def limits(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
     from app.quality_audit import origins
 
     out: dict[str, int] = {}
-    monkeypatch.setattr(origins, "limiting_kbps", lambda: out)
+    monkeypatch.setattr(origins, "limiting_kbps", lambda _known: out)
     return out
 
 
@@ -186,3 +188,75 @@ def test_low_quality_origin_limit_still_lists_a_good_m4a(
     limits.update({store.path_key(r["path"]): 128 for r in rows})
     # The rows show what the files have, not the PCM rate.
     assert _listed(monkeypatch, *rows) == {"alac": 900, "aac": 256}
+
+
+def test_low_quality_goes_by_the_file_that_is_there_now(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A purchased file in the place of a converted one is none, a renamed one still is."""
+    from app.quality_audit import origins, scanner, store
+    from app.services import SettingsManager
+
+    monkeypatch.setattr(SettingsManager, "load", lambda: {"insights_bitrate_threshold": 320})
+    monkeypatch.setenv(store.ENV_DB_PATH, str(tmp_path / "quality.db"))
+    store.close()
+    scanner.clear_caches()
+    try:
+        rows = []
+        for tid in ("replaced", "renamed", "kept"):
+            file = tmp_path / f"{tid}.aiff"
+            _aiff(file, seed=len(rows))
+            origins.record(str(file), tid, origins.Origin("mp3", 128, f"{tid}.mp3"))
+            rows.append({**_track(tid, 1411, 0, ""), "path": file.as_posix(), "TotalTime": 2.0})
+        assert set(_listed(monkeypatch, *rows)) == {"replaced", "renamed", "kept"}
+
+        _aiff(tmp_path / "replaced.aiff", seed=9)
+        (tmp_path / "renamed.aiff").rename(tmp_path / "new name.aiff")
+        rows[1]["path"] = (tmp_path / "new name.aiff").as_posix()
+        scanner.clear_caches()
+        assert set(_listed(monkeypatch, *rows)) == {"renamed", "kept"}
+    finally:
+        store.close()
+        scanner.clear_caches()
+
+
+def test_low_quality_keeps_a_converted_file_that_cannot_be_reached(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An external drive that is off: the record of the path still tells."""
+    from app.quality_audit import origins, scanner, store
+    from app.services import SettingsManager
+
+    monkeypatch.setattr(SettingsManager, "load", lambda: {"insights_bitrate_threshold": 320})
+    monkeypatch.setenv(store.ENV_DB_PATH, str(tmp_path / "quality.db"))
+    store.close()
+    scanner.clear_caches()
+    drive = tmp_path / "drive"
+    drive.mkdir()
+    try:
+        rows = []
+        for seed, tid in enumerate(("converted", "purchased", "unknown")):
+            file = drive / f"{tid}.aiff"
+            _aiff(file, seed=seed)
+            rows.append({**_track(tid, 1411, 0, ""), "path": file.as_posix(), "TotalTime": 2.0})
+            if tid != "unknown":
+                origins.record(str(file), tid, origins.Origin("mp3", 128, f"{tid}.mp3"))
+        _aiff(drive / "purchased.aiff", seed=9)
+        assert set(_listed(monkeypatch, *rows)) == {"converted"}
+
+        drive.rename(tmp_path / "off")
+        scanner.clear_caches()
+        assert set(_listed(monkeypatch, *rows)) == {"converted"}
+        assert set(_listed(monkeypatch, *rows)) == {"converted"}  # "gone" from the cache
+    finally:
+        store.close()
+        scanner.clear_caches()
+
+
+def _aiff(path: Path, seed: int) -> None:
+    audio = random.Random(seed).randbytes(200_000)
+    chunks = b"".join(
+        name + struct.pack(">I", len(data)) + data
+        for name, data in ((b"COMM", bytes(18)), (b"SSND", bytes(8) + audio))
+    )
+    path.write_bytes(b"FORM" + struct.pack(">I", len(chunks) + 4) + b"AIFF" + chunks)

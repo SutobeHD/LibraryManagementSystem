@@ -505,14 +505,32 @@ def _known_origins(
 def library_origins(tracks: Iterable[dict[str, Any]]) -> dict[str, origins.Origin]:
     """``{store.path_key: origin}`` of the tracks whose file was made from a lossy one.
 
-    For code outside the audit that goes by the file extension. Never raises: without
-    the store a file counts as what it looks like.
+    For code outside the audit that goes by the file extension. A file that cannot be
+    reached (drive off) counts by its record. Never raises: without the store a file
+    counts as what it looks like.
     """
+    tracks = list(tracks)
     try:
-        return _known_origins(tracks, store.all_measurements())
+        known = _known_origins(tracks, store.all_measurements())
+        return {**origins.unreachable(tracks, _signature, is_stream), **known}
     except (sqlite3.Error, OSError) as e:
         logger.warning("quality: origins not readable err=%s", e)
         return {}
+
+
+def origins_now(tracks: Iterable[dict[str, Any]]) -> dict[str, origins.Origin]:
+    """``library_origins`` of a few files for a decision that must not miss a lossy one.
+
+    Looks at the disk, not at signatures and folder listings that may be older than the
+    file, and raises (``sqlite3.Error``, ``OSError``) when the store cannot be read.
+    """
+    return origins.sync(
+        tracks,
+        store.all_measurements(),
+        probe.DirListingCache(),
+        probe.file_signature,
+        is_stream,
+    )
 
 
 def evaluate_track(

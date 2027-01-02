@@ -412,3 +412,27 @@ class TestDownloadPlaylistRoute:
         download_registry.update_analysis(sc_track_id="2", local_track_id="5002")
         d = self._post({"playlist_id": 5}, auth_token)
         assert (d["queued"], d["already_downloaded"]) == (2, 2)
+
+    def test_library_files_are_looked_at_off_the_event_loop(
+        self, gate, auth_token, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from app.quality_audit import origins
+        from app.sc_library_link import LibraryIndex
+
+        seen: list[Any] = []
+        main_thread = threading.current_thread()
+
+        def prepare(_self: LibraryIndex, tracks: list[dict[str, Any]]) -> bool:
+            assert not gate.calls  # before the first track is asked for
+            seen.append((threading.current_thread() is main_thread, [t["id"] for t in tracks]))
+            return True
+
+        monkeypatch.setattr(LibraryIndex, "prepare", prepare)
+        monkeypatch.setattr(origins, "pin", lambda: seen.append("pin"))
+        assert self._post({"playlist_id": 5}, auth_token)["queued"] == 2
+        assert seen == [(False, [1, 2]), "pin"]
+
+        seen.clear()
+        gate.calls.clear()
+        self._post({"playlist_id": 5, "force": True}, auth_token)
+        assert seen == []  # a forced run downloads what the library has, too

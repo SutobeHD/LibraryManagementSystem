@@ -1577,6 +1577,7 @@ Lossy origins: what a converted file was before the conversion.
 - `forget()` — Drop the record of a file that was deleted (rollback).
 - `settle()` — The scan's word on one file: verify its record, or write it from ``source``.
 - `sync()` — ``{path key: origin}`` of every library file made from a lossy one.
+- `unreachable()` — ``{path key: origin}`` recorded for library files that cannot be reached (drive off).
 - `pin()` — Give every record without a digest the one of its file; returns how many got it.
 - `limiting_kbps()` — ``{path key: kbps}`` of the lossy originals that limit a bitrate list.
 
@@ -1589,6 +1590,9 @@ File-side inputs of the quality audit: ffprobe facts, the lossy original, the PC
 - `is_lossless_codec()`
 - `mp4_audio_format()` — Sample entry of an MP4's first audio track ("mp4a", "alac"); None when unreadable.
 - `find_chunk()` — (start, length) of the chunk ``wanted`` in an AIFF (">") or WAV ("<") file.
+- `without_tags()` — (start, end) of the file between ID3v2 in front and ID3v1 / APEv2 at the end.
+- `WavAudio` — What a ``.wav`` really holds.
+- `wav_audio()` — Kind and amount of the audio in a ``.wav``; None when it holds none that can be read.
 - `is_lossy_file()` — Whether ``path`` holds lossy audio; None for an extension that is no known audio.
 - `ProbeInfo` — ffprobe facts of the first audio stream (None = unknown).
 - `  ProbeInfo.to_dict()`
@@ -1637,6 +1641,7 @@ Resumable background scan + report / re-format plan assembly.
 - `adopt_moved()` — Move the store rows of renamed or relinked files to the track's new path.
 - `aac_file_kbps()` — Bitrate of an .m4a/.mp4/.aac row, by file size and length.
 - `library_origins()` — ``{store.path_key: origin}`` of the tracks whose file was made from a lossy one.
+- `origins_now()` — ``library_origins`` of a few files for a decision that must not miss a lossy one.
 - `evaluate_track()` — Report row for one library track (verdict + the facts behind it).
 - `build_report()` — Rows for every track + summary counts (tiers, paper/spectral matrix, flags).
 - `filter_rows()`
@@ -1876,9 +1881,9 @@ Strict "is this SoundCloud track already in the library?" check for playlist dow
 
 - `LibraryHit` — One library track, with what the download task and the registry row show of it.
 - `  LibraryHit.lossless()`
-- `  LibraryHit.good_enough()`
 - `LibraryIndex` — The library by (title, artist).
 - `  LibraryIndex.from_db()` — Of the loaded library; empty (every lookup a miss) when none is loaded.
+- `  LibraryIndex.prepare()` — Judge the files ``find`` will ask for; whether there were any.
 - `  LibraryIndex.find()` — The library track to use instead of a download, or None: download.
 
 ### `app/security_compare.py`
@@ -7680,6 +7685,8 @@ Library-Health lists (/api/insights/low_quality|lost|no_artwork) answer light ro
 - `test_low_quality_leaves_aac_it_cannot_measure_to_the_row()`
 - `test_low_quality_aac_follows_the_users_threshold()`
 - `test_low_quality_origin_limit_still_lists_a_good_m4a()`
+- `test_low_quality_goes_by_the_file_that_is_there_now()` — A purchased file in the place of a converted one is none, a renamed one still is.
+- `test_low_quality_keeps_a_converted_file_that_cannot_be_reached()` — An external drive that is off: the record of the path still tells.
 
 ### `tests/test_library_measure_anlz.py`
 
@@ -9001,8 +9008,23 @@ A playlist download: limited parallel work, no second import, SoundCloud's order
 - `test_only_a_certain_match_in_good_quality_counts()`
 - `test_an_aac_file_counts_with_its_real_rate()` — Rekordbox stores 1411 for every .m4a, also for one of 96 kbps.
 - `test_an_mp3_inside_a_wav_counts_with_its_real_rate()` — The row says 1411 and the extension lossless; the format tag says MP3.
+- `test_the_cover_of_an_mp3_named_wav_is_no_audio()`
+- `test_a_wav_named_file_that_is_only_a_tag_is_a_miss()`
+- `test_a_wav_whose_writer_left_the_size_open_counts_by_its_audio()`
+- `test_an_mp3_inside_a_wav_that_breaks_off_is_a_miss()` — 80 % of an MP3 320 is as large as a whole MP3 256; an average rate may be a bit off.
 - `origin_store()`
+- `test_an_mp3_of_256_kbps_inside_a_wav_survives_the_whole_second_of_its_row()` — 200.6 s stored as 201: size / length says 255.
+- `test_a_wav_that_holds_no_audio_is_a_miss()`
 - `test_a_file_made_from_a_lossy_one_counts_with_the_rate_of_its_original()`
+- `test_a_purchased_file_in_the_place_of_a_converted_one_counts()`
+- `test_a_converted_file_stays_one_after_a_tag_write_or_a_rename()`
+- `test_an_original_beside_the_file_counts_without_a_record()` — Converted before the app kept records: only the ``.backup-`` file tells.
+- `test_the_cover_of_an_original_beside_the_file_is_no_audio()`
+- `test_a_report_out_of_time_does_not_open_the_originals()` — Thousands of them at the first report: then the rate goes by the whole size.
+- `test_a_converted_file_that_was_away_a_moment_ago_stays_one()` — The drive was off when the Low quality list asked, and is back for the download.
+- `test_a_prepared_index_answers_without_reading_the_store_again()` — ``find`` runs on the event loop, ``prepare`` in a thread before it.
+- `test_files_that_cannot_be_checked_are_downloaded()`
+- `test_a_file_on_a_locked_drive_costs_no_other_track_its_hit()` — ``Path.is_file`` raises for what it does not know as "not there" (BitLocker).
 - `test_a_better_copy_wins_over_a_lossless_file_made_from_an_mp3()`
 - `test_a_library_track_is_linked_and_not_downloaded()`
 - `test_linking_never_holds_up_the_request()` — 60 links in the request took about 10 s, the UI's request timeout.
@@ -9041,6 +9063,7 @@ SoundCloud playlist sync: findings of the PC test on the real library (2026-11-2
 - `  TestDownloadPlaylistRoute.test_the_jobs_get_a_token_source_and_not_a_token()`
 - `  TestDownloadPlaylistRoute.test_force_has_no_registry_hits()`
 - `  TestDownloadPlaylistRoute.test_rows_the_gate_works_on_are_no_registry_hits()` — Never imported: the gate retries the import (file there) or downloads anew
+- `  TestDownloadPlaylistRoute.test_library_files_are_looked_at_off_the_event_loop()`
 
 ### `tests/test_sc_sync_missing.py`
 

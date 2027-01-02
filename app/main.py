@@ -1440,7 +1440,7 @@ def _health_list_response(tracks: list[dict[str, Any]]) -> Response:
 
 
 @app.get("/api/insights/low_quality")
-def get_low_quality_tracks() -> Response:
+def get_low_quality_tracks(background_tasks: BackgroundTasks) -> Response:
     """Tracks below the bitrate threshold (setting ``insights_bitrate_threshold``).
 
     A file converted from an MP3 counts with the MP3's bitrate, one from another lossy
@@ -1462,8 +1462,9 @@ def get_low_quality_tracks() -> Response:
         logger.warning(f"Could not load bitrate threshold from settings: {e}")
 
     tracks = []
-    source = db.tracks.values()
-    limits = origins.limiting_kbps()
+    source = list(db.tracks.values())
+    limits = origins.limiting_kbps(scanner.library_origins(source))
+    background_tasks.add_task(origins.pin)  # digests for the records just written
 
     for t in source:
         try:
@@ -7381,7 +7382,7 @@ class ScDownloadPlaylistReq(BaseModel):
 
 
 @app.post("/api/soundcloud/download-playlist", dependencies=[Depends(require_session)])
-async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
+async def soundcloud_download_playlist(r: ScDownloadPlaylistReq, background_tasks: BackgroundTasks):
     """Enqueue download for every track in a SoundCloud playlist."""
     auth_token = await asyncio.to_thread(_sc_access_token)
     if not auth_token:
@@ -7444,6 +7445,10 @@ async def soundcloud_download_playlist(r: ScDownloadPlaylistReq):
     sc_order = [str(t["id"]) for t in sc_tracks if t.get("id")]
     # A forced run downloads what the library has, too.
     library = None if r.force else await asyncio.to_thread(LibraryIndex.from_db, db)
+    if library is not None and await asyncio.to_thread(library.prepare, sc_tracks):
+        from app.quality_audit import origins
+
+        background_tasks.add_task(origins.pin)  # digests for the records just written
     for t in sc_tracks:
         sc_id = t.get("id")
         title = t.get("title", "")
