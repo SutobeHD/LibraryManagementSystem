@@ -8390,6 +8390,8 @@ Track-list routes answer light rows by default (app/main.py ``_track_list_respon
 - `test_failed_read_is_an_error()`
 - `test_error_inside_the_live_reader_is_an_error()`
 - `test_unreadable_rule_is_an_error()`
+- `test_intelligent_playlist_made_in_the_app_lists_its_matches()`
+- `test_failed_evaluation_of_an_app_made_list_is_an_error()`
 - `test_empty_playlist_is_an_empty_list()`
 - `test_live_reader_lists_what_the_lenient_one_lists()`
 - `test_no_library_or_a_running_load_stays_an_empty_list()`

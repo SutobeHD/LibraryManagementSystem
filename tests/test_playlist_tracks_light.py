@@ -349,6 +349,42 @@ def test_unreadable_rule_is_an_error(live_facade: RekordboxDB) -> None:
     assert "rule of this intelligent playlist cannot be read" in r.json()["detail"]
 
 
+def _made_in_the_app(lib: RekordboxDB) -> str:
+    """An intelligent playlist made in the app: criteria, no rows. Only track 2 matches."""
+    assert lib.active_db is not None
+    lib.active_db.tracks["2"]["Genre"] = "House"
+    rule = {"Field": "4", "Operator": "1", "ValueLeft": "House"}
+    criteria = {"LogicalOperator": "all", "conditions": [rule]}
+    if lib.mode == "xml":
+        lib.xml_db.playlists.append(_node("M1", "4", SmartList=criteria))
+    else:
+        lib.playlists.append(_node("M1", "1"))
+        assert lib.update_smart_playlist("M1", criteria)
+    return "M1"
+
+
+def test_intelligent_playlist_made_in_the_app_lists_its_matches(either: RekordboxDB) -> None:
+    pid = _made_in_the_app(either)
+    assert either.active_db.read_playlist_tracks(pid) == []  # the backend has no rows for it
+    r = _get(f"/api/playlist/{pid}/tracks")
+    assert r.status_code == 200, r.text
+    assert [t["id"] for t in r.json()] == ["2"]
+    assert either.read_playlist_tracks(pid) == either.get_playlist_tracks(pid)
+
+
+def test_failed_evaluation_of_an_app_made_list_is_an_error(
+    either: RekordboxDB, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _broken(_pid: str) -> Any:
+        raise RuntimeError("no answer")
+
+    pid = _made_in_the_app(either)
+    monkeypatch.setattr(either, "evaluate_smart_playlist", _broken)
+    r = _get(f"/api/playlist/{pid}/tracks")
+    assert r.status_code == 500
+    assert r.json() == {"detail": "The playlist could not be read: no answer"}
+
+
 def test_empty_playlist_is_an_empty_list(either: RekordboxDB) -> None:
     if either.mode == "xml":
         either.xml_db.playlists.append(_node("E1", "1"))
