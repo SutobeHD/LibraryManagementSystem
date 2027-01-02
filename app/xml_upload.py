@@ -60,6 +60,7 @@ def replace_library_xml(
     load: Callable[[str], bool],
     chunk_bytes: int,
     load_error: Callable[[], str | None] = lambda: None,
+    swapped: Callable[[Path | None], Callable[[], None]] = lambda _backup: lambda: None,
 ) -> Path | None:
     """Validate the upload, keep the old ``target``, swap the upload in and load it.
 
@@ -67,6 +68,10 @@ def replace_library_xml(
     with ``target`` unchanged when the upload does not parse or does not load;
     ``load_error`` says why ``load`` answered False, None = not known. Caller
     holds ``db_lock`` and has flushed the current library.
+
+    ``swapped`` gets the backup path as soon as the new file is in place, and answers with
+    what takes its work back when the load fails. Not after the load: that takes half a
+    minute for a large library, and the app can end in it.
     """
     staged = target.with_name(target.name + ".upload")
     with open(staged, "wb") as f:
@@ -81,6 +86,7 @@ def replace_library_xml(
     if backup is not None:
         os.replace(target, backup)
     os.replace(staged, target)
+    take_back = swapped(backup)
     if load(str(target)):
         logger.info("op=xml_upload loaded=%s backup=%s", target, backup)
         return backup
@@ -89,6 +95,7 @@ def replace_library_xml(
         os.replace(backup, target)
     else:
         target.unlink(missing_ok=True)
+    take_back()
     why = load_error()
     raise InvalidLibraryXml(
         f"The XML could not be loaded as a library. {why}. Correct them in the file and load it again."

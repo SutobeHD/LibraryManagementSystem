@@ -35,7 +35,7 @@ import httpx
 import pytest
 
 from app import main
-from app.database import RekordboxDB, db_lock
+from app.database import RekordboxDB, _db_write_lock, db_lock
 from app.main import app
 from app.metadata_fixer import applier, service
 from app.metadata_fixer import schema as fixer_log
@@ -725,12 +725,13 @@ def test_a_replaced_library_is_reverted_in_its_backup_file_only(real, replace) -
 
     res = _revert(run_id)
     assert res.status_code == 409, res.text
-    assert "backup" in res.json()["detail"]
+    assert 'backup file with "Defined Path"' in res.json()["detail"]
     assert "rekordbox" not in res.json()["detail"].lower()
     assert _titles(real) == now
 
     (backup,) = Path().glob("rekordbox.backup-*.xml")
-    assert real.load_library(str(backup))
+    opened = _request("POST", "/api/library/load", json={"path": str(backup)})  # "Defined Path"
+    assert opened.json()["status"] == "success", opened.text
     assert _wait(_revert(run_id).json()["data"]["job_id"])["result"]["left"] == 0
     assert _titles(real) == ["01 - Intro", "02 - Outro"]
 
@@ -754,8 +755,88 @@ def test_a_library_deleted_by_hand_is_not_the_new_one_at_its_place(real) -> None
     assert _titles(real) == ["Intro"]
 
 
-def test_an_import_that_fails_keeps_the_run_with_the_open_library(real, monkeypatch) -> None:
+def test_an_app_that_ends_during_an_import_leaves_the_run_with_the_backup(
+    real, monkeypatch
+) -> None:
+    """The file is swapped before the load, which takes half a minute for a large library."""
+
+    class Killed(BaseException):
+        pass
+
+    def killed(*_args: Any) -> bool:
+        raise Killed
+
+    run_id = _apply(real, "1", "2")["result"]["run_id"]
+    with monkeypatch.context() as m:
+        m.setattr(real, "load_library", killed)
+        with pytest.raises(Killed):
+            _import(_xml("Intro", "Outro"))
+
+    started = RekordboxDB()
+    started.mode = "xml"
+    assert started.load_library("rekordbox.xml")
+    monkeypatch.setattr(main, "db", started)
+    assert _revert(run_id).status_code == 409
+    assert _titles(started) == ["Intro", "Outro"]
+
+    (backup,) = Path().glob("rekordbox.backup-*.xml")
+    assert started.load_library(str(backup))
+    assert _wait(_revert(run_id).json()["data"]["job_id"])["result"]["left"] == 0
+    assert _titles(started) == ["01 - Intro", "02 - Outro"]
+    started.xml_db.flush()
+
+
+def test_an_import_right_after_the_run_was_read_gets_nothing_written(real, monkeypatch) -> None:
+    run_id = _apply(real, "1", "2")["result"]["run_id"]
+    read = fixer_log.get_run
+    imports = [_xml("Intro", "Outro")]
+
+    def read_then_import(rid: str) -> Any:
+        run = read(rid)
+        if imports:
+            _import(imports.pop())
+        return run
+
+    monkeypatch.setattr(fixer_log, "get_run", read_then_import)
+    res = _revert(run_id)
+    assert not imports
+    if res.status_code == 200:
+        assert _wait(res.json()["data"]["job_id"])["status"] == "error"
+    assert _titles(real) == ["Intro", "Outro"]
+
+
+@pytest.mark.parametrize("replace", [_import, _new_library], ids=["import", "new library"])
+def test_the_runs_move_in_the_lock_hold_that_replaces_the_library(
+    real, monkeypatch, replace
+) -> None:
+    """Let go in between, a revert could find the new library and the old note."""
+    move = service.library_replaced
+    got_lock: list[bool] = []
+
+    def try_lock() -> None:
+        got_lock.append(_db_write_lock.acquire(blocking=False))
+        if got_lock[-1]:
+            _db_write_lock.release()
+
+    def moved(*args: Any) -> Any:
+        other = threading.Thread(target=try_lock)
+        other.start()
+        other.join(5)
+        return move(*args)
+
+    monkeypatch.setattr(service, "library_replaced", moved)
+    replace(_xml("Intro"))
+    assert got_lock == [False]
+
+
+@pytest.mark.parametrize("deleted", [False, True], ids=["file there", "file deleted by hand"])
+def test_an_import_that_fails_keeps_the_run_with_the_open_library(
+    real, monkeypatch, deleted
+) -> None:
     run_id = _apply(real, "1")["result"]["run_id"]
+    if deleted:  # then there is no backup to put back
+        assert real.xml_db.flush()
+        Path("rekordbox.xml").unlink()
     with monkeypatch.context() as m:
         m.setattr(real, "load_library", lambda *_a: False)
         with pytest.raises(InvalidLibraryXml):

@@ -7954,6 +7954,9 @@ Metadata-fixer routes (T2 scan + CSV, T6 apply / revert / runs / jobs — app/ma
 - `test_a_replaced_library_is_reverted_in_its_backup_file_only()`
 - `test_a_second_import_leaves_the_run_with_the_first_backup()`
 - `test_a_library_deleted_by_hand_is_not_the_new_one_at_its_place()`
+- `test_an_app_that_ends_during_an_import_leaves_the_run_with_the_backup()` — The file is swapped before the load, which takes half a minute for a large library.
+- `test_an_import_right_after_the_run_was_read_gets_nothing_written()`
+- `test_the_runs_move_in_the_lock_hold_that_replaces_the_library()` — Let go in between, a revert could find the new library and the old note.
 - `test_an_import_that_fails_keeps_the_run_with_the_open_library()`
 - `test_an_import_goes_through_when_the_undo_log_cannot_be_written()`
 - `test_a_load_that_fails_meanwhile_does_not_end_a_job()` — A failed load names the new file for a moment; it puts the old one back in its lock.

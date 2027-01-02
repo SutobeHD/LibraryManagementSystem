@@ -333,32 +333,57 @@ def open_library(db: Any) -> OpenLibrary:
     return OpenLibrary(f"{db.mode}:{library_key(db.library_path)}", db.replaced_count)
 
 
-def library_replaced(target: Path, kept: Path | None) -> None:
+# The labels of the XML mode page. An import copies the file over rekordbox.xml, so its runs
+# would not be found there. Without the word "Rekordbox": the page shows a 409 that has it
+# as "Rekordbox is open".
+REPLACED_HINT = (
+    'If it was replaced, open its backup file with "Defined Path" in XML mode, not with "Import".'
+)
+
+
+def library_replaced(target: Path, kept: Path | None) -> Callable[[], None]:
     """The XML library in ``target`` was replaced; the old one is now in ``kept``.
 
     Its runs are noted for ``kept`` from here on, or for no library when there is no copy.
     Otherwise they would count as made in the new library, which can hold the same track
     ids. Call it in the ``db_lock()`` hold that did the replacement. Never raises for a log
     that cannot be written: the library is already replaced by then.
+
+    Returns what gives exactly these runs back to ``target``, for a replacement that fails.
     """
     old = f"xml:{library_key(target)}"
     new = f"xml:{library_key(kept)}" if kept is not None else f"gone:{library_key(target)}"
+    before: list[tuple[str, str]] = []
+    moved: list[tuple[str, str]] = []
+
+    def take_back() -> None:
+        if not before:
+            return
+        try:
+            with schema._write_lock, schema._connect() as conn:
+                conn.executemany("UPDATE runs SET note = ? WHERE run_id = ?", before)
+        except (sqlite3.Error, OSError) as e:
+            logger.error(
+                "op=metadata_fixer_library_take_back err=%s", safe_error_message_str(str(e))
+            )
+
     if not schema.db_exists():
-        return
+        return take_back
     try:
         schema.init_db()
         with schema._write_lock, schema._connect() as conn:
-            moved = []
             for run in conn.execute("SELECT run_id, note FROM runs").fetchall():
                 note = run_note(dict(run)) or {}
                 if note.get("kind") == RUN_KIND and note.get("library") == old:
+                    before.append((run["note"], run["run_id"]))
                     moved.append((json.dumps({**note, "library": new}), run["run_id"]))
             conn.executemany("UPDATE runs SET note = ? WHERE run_id = ?", moved)
     except (sqlite3.Error, OSError) as e:
         logger.error("op=metadata_fixer_library_replaced err=%s", safe_error_message_str(str(e)))
-        return
+        return take_back
     if moved:
         logger.info("op=metadata_fixer_library_replaced runs=%d kept=%s", len(moved), bool(kept))
+    return take_back
 
 
 def made_in_another_library(run: Mapping[str, Any], opened: OpenLibrary) -> bool:
@@ -524,8 +549,7 @@ def run_revert(
     if bound.refused:
         raise LibraryChanged(
             f"Another library was opened. {reverted} changes were reverted in the first one, "
-            f"{left} are left. Open it again, then revert. If it was replaced, open its "
-            "backup file."
+            f"{left} are left. Open it again, then revert. {REPLACED_HINT}"
         )
     return {
         "run_id": run_id,

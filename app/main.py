@@ -1189,9 +1189,9 @@ def _replace_and_load_xml(src: BinaryIO, target_path: Path) -> Path | None:
             db.load_library,
             _STREAM_CHUNK_BYTES,
             lambda: db.xml_db.load_error,
+            lambda kept: fixer_service.library_replaced(target_path, kept),
         )
         db.replaced_count += 1
-        fixer_service.library_replaced(target_path, backup)
         return backup
 
 
@@ -1667,7 +1667,7 @@ def metadata_fixer_revert(r: FixerRevertReq):
         raise HTTPException(
             409,
             "These names were fixed in another library. Open that library, then revert. "
-            "If it was replaced, open its backup file.",
+            f"{fixer_service.REPLACED_HINT}",
         )
     _reject_while_rekordbox_runs("reverting track names")
     if _artist_job_lock.locked():
