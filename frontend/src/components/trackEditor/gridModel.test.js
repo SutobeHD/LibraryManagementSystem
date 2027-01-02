@@ -284,6 +284,38 @@ test('grid: several stray beats together go alone, the good ones around them sta
     }
 });
 
+test('grid: a beat with a wrong time or a stray before a hole takes no good beat with it', () => {
+    const late = (time_ms) => ({ time_ms, bpm_x100: 12000, beat: 1 });
+    // Each list: how many good beats stay before the late ones, how many are missing, the late ones.
+    for (const [at, missing, ...ms] of [
+        // One beat has a wrong time: far too late, a bit too late.
+        [1, 1, 200_000],
+        [5, 1, 200_000],
+        [5, 1, 3905],
+        // Two neighbours have one.
+        [5, 2, 200_000, 300_000],
+        // A beat is missing, and there is an extra one.
+        [5, 1, 200_000, 200_500],
+        [5, 2, 200_000],
+    ]) {
+        const good = [...GRID.slice(0, at), ...GRID.slice(at + missing)];
+        const odd = [...GRID.slice(0, at), ...ms.map(late), ...GRID.slice(at + missing)];
+        const name = `${ms} ms at ${at}, ${missing} missing`;
+        assert.deepEqual(shiftGrid(odd, 10, END).items, shiftGrid(good, 10, END).items, name);
+        assert.deepEqual(
+            gridToPosition(odd, 7000, END).items,
+            gridToPosition(good, 7000, END).items,
+            name
+        );
+        assert.deepEqual(
+            firstBeatAt(odd, 7005, END).items,
+            firstBeatAt(good, 7005, END).items,
+            name
+        );
+        assert.equal(shiftGrid(shiftGrid(odd, 10, END).items, -10, END).items, odd);
+    }
+});
+
 test('grid: a beat that goes back far never takes a whole bar with it', () => {
     // A hole in the grid, then an early beat; a second grid in time with the first.
     const hole = [...GRID, ...even(120, 20_005, 8)];

@@ -97,7 +97,7 @@ function hasBar(beats, from) {
 }
 
 /** How far `rival` and `b` are from one step before the first of `next` that fits one of them. */
-function offsAtStart(rival, b, next) {
+function offsFromNext(rival, b, next) {
     const all = next.map((n) => [rival, b].map((x) => Math.abs(n.time_ms - x.time_ms - stepOf(b))));
     return all.find((offs) => Math.min(...offs) <= stepOf(b) / 2);
 }
@@ -106,7 +106,8 @@ function offsAtStart(rival, b, next) {
  * Rekordbox may store beats the server only takes unchanged: they stay out of an edit. Where
  * the time goes back, either the new beat or those it goes back behind are strays. A whole
  * bar among those is a grid, and the new beat starts a second one. Else the beat closer to
- * where its neighbour puts it stays: the beat before them, or at the start one of the next two.
+ * where its neighbour puts it stays: the beat before them, or one of the next two at the start
+ * and where neither fits the beat before (a hole, a beat with a wrong time).
  */
 function sound(beats) {
     const good = beats.filter(isSound);
@@ -117,9 +118,12 @@ function sound(beats) {
         if (rival) {
             if (hasBar(out, at)) continue;
             const before = out[at - 1];
-            const offs = before
-                ? [rival, b].map((x) => Math.abs(x.time_ms - before.time_ms - stepOf(before)))
-                : offsAtStart(rival, b, good.slice(i + 1, i + 3));
+            let offs =
+                before &&
+                [rival, b].map((x) => Math.abs(x.time_ms - before.time_ms - stepOf(before)));
+            if (!offs || Math.min(...offs) > stepOf(b) / 2) {
+                offs = offsFromNext(rival, b, good.slice(i + 1, i + 3));
+            }
             // 1 ms: stored times are rounded.
             if (!offs || offs[0] <= offs[1] + 1 || offs[1] > stepOf(b) / 2) continue;
             out.length = at;
