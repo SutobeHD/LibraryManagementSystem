@@ -1,0 +1,3 @@
+- Track-Editor:
+  - Added: the beatgrid can be edited. "Grid" in the transport row opens a bar: move the grid by 1 or 10 ms (hold to go on, or Alt+Left / Alt+Right), type a BPM, halve or double it, put the grid on the playhead, make a beat the first of its bar, or start a new grid on a track without one. Cues stay where they are. The edit is saved in the app only, not in Rekordbox, and has the same undo and status line as the cues. Misplaced beats and beats behind the end of the track are left out of an edit, all others stay.
+  - Added: a metronome in the grid bar clicks on every beat while the track plays, the first beat of a bar higher.

@@ -21,7 +21,7 @@ export function createEarlierEdits({ fetchCues, confirm, inTurn, tell }) {
     /**
      * `read()` is the page as it is now: `{ library, trackId, path, durationS, rows, free,
      * change }`. `free`: the track can be edited and has no edits; `change` is the one of
-     * useCueEditing.
+     * useEditing.
      */
     async function offer(read) {
         const { library, trackId, path, rows, free } = read();

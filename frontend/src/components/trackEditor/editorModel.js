@@ -136,23 +136,28 @@ export function cueNotice(cues, none) {
     return none;
 }
 
-/** The cues were read, so a list made from them is complete. */
+/** The cues (or the grid) were read, so a list made from them is complete. */
 export const canEditCues = (cues) => cues?.state === 'ok' || cues?.state === 'none';
+export const canEditGrid = canEditCues;
 
 /** The edits of `entry` are on their way out: nothing to build on until they are gone. */
 export const isDiscarding = (entry) =>
     entry.op === 'discard' && (entry.status === 'waiting' || entry.status === 'saving');
 
-/** The answer of GET with the cues of the save queue's `entry` in place of its own. */
-export function withLocalCues(edits, entry) {
-    if (!entry || !canEditCues(edits?.cues)) return edits;
-    const part = entry.part || edits.cues;
+function withLocal(name, edits, entry) {
+    if (!entry || !canEditCues(edits?.[name])) return edits;
+    const part = entry.part || edits[name];
     const state = entry.items.length ? 'ok' : part.state;
-    return { ...edits, cues: { ...part, state, items: entry.items } };
+    return { ...edits, [name]: { ...part, state, items: entry.items } };
 }
 
+/** The answer of GET with the cues of the save queue's `entry` in place of its own. */
+export const withLocalCues = (edits, entry) => withLocal('cues', edits, entry);
+/** The same for the beatgrid. */
+export const withLocalGrid = (edits, entry) => withLocal('grid', edits, entry);
+
 /**
- * Rekordbox changed the cues after they were edited here. With another cue source than
+ * Rekordbox changed the cues (or the grid) after they were edited here. With another cue source than
  * the edit's the server cannot tell; two different states then count as changed.
  */
 export function isBaseChanged(cues) {
@@ -165,40 +170,53 @@ export function isBaseChanged(cues) {
     );
 }
 
-/**
- * Line in the header: `{ text, tone, detail, action }`. `tone` 'bad' for an edit that is
- * not saved, 'warn' for one that needs a decision, 'app' for a saved one. `action` is
- * 'retry', 'choose' (keep the edits or take the other state) or ''. `isOpen`: the
- * library of `entry` is the open one.
- */
-export function editStatus({ edits, entry, libraryMode, isOpen = true }) {
-    const line = (text, tone = '', action = '', detail = '') => ({ text, tone, action, detail });
+const line = (text, tone = '', action = '', detail = '') => ({ text, tone, action, detail });
+
+/** What `part` has to say about its save, null when there is nothing. */
+function partStatus(part, entry, isOpen) {
     if (entry?.dirty) {
         if (entry.status === 'conflict') return line('Not saved', 'bad', 'choose', entry.message);
         if (entry.status === 'failed' || entry.status === 'stuck')
             return line('Not saved', 'bad', 'retry', entry.message);
         return isOpen ? line('Saving...') : line('Not saved', 'bad', '', 'No library is loaded');
     }
-    if (isBaseChanged(edits?.cues))
+    if (isBaseChanged(part))
         return line(
             'Changed in Rekordbox since your edit',
             'warn',
             'choose',
             'Click to keep your edits or to take the Rekordbox state'
         );
+    return null;
+}
+
+/**
+ * Line in the header: `{ text, tone, detail, action, part }`. `tone` 'bad' for an edit that
+ * is not saved, 'warn' for one that needs a decision, 'app' for a saved one. `action` is
+ * 'retry', 'choose' (keep the edits or take the other state) or ''; `part` ('cues' or
+ * 'grid') is the one it is about. `isOpen`: the library of the entries is the open one.
+ * Saved means both parts are: the worse line of the two is shown.
+ */
+export function editStatus({ edits, entry, gridEntry = null, libraryMode, isOpen = true }) {
+    const lines = [
+        { part: 'cues', ...partStatus(edits?.cues, entry, isOpen) },
+        { part: 'grid', ...partStatus(edits?.grid, gridEntry, isOpen) },
+    ].filter((l) => l.text);
+    const worst = lines.find((l) => l.tone === 'bad') || lines.find((l) => !l.tone) || lines[0];
+    if (worst) return worst;
     const text = sourceLabel(edits, libraryMode);
     return line(text, text === SAVED_HERE ? 'app' : '');
 }
 
 /**
  * Stored edits (`rows` of `GET /api/track-edits`) with what the save queue knows better:
- * Map of track id to `{ rev, unsaved }`.
+ * Map of track id to `{ rev, unsaved }`. `part` is 'cues' or 'grid'; `marks` are its queue's.
  */
-export function editedTracks(rows, marks) {
+export function editedTracks(rows, marks, part = 'cues') {
     const edited = new Map();
     for (const row of rows) {
-        const part = cuesPartOf(row);
-        if (part) edited.set(String(row.content_id), { rev: part.rev, unsaved: false });
+        const stored = row.parts.find((p) => p.part === part);
+        if (stored) edited.set(String(row.content_id), { rev: stored.rev, unsaved: false });
     }
     marks.forEach((mark, id) => {
         if (mark === 'none') edited.delete(id);

@@ -1,8 +1,9 @@
 const LIMIT = 100;
 
 /**
- * Undo / redo of the cue lists, one line per `key` (library and track), kept while the app
- * runs. It holds the lists only: what the server needs to accept one (rev, base token) is
+ * Undo / redo, one line per `key` (library and track), kept while the app runs. A step is
+ * the state before an edit; the page uses `{ part, items }`, one line for cues and grid in
+ * the order they were edited. It holds no more than that: what the server needs to accept one (rev, base token) is
  * always that of now.
  */
 export function createHistory(limit = LIMIT) {
@@ -10,11 +11,10 @@ export function createHistory(limit = LIMIT) {
     const lineOf = (key) => lines.get(key) || { past: [], future: [] };
 
     return {
-        /** `items` is the list before an edit. */
-        push(key, items) {
-            lines.set(key, { past: [...lineOf(key).past, items].slice(-limit), future: [] });
+        push(key, step) {
+            lines.set(key, { past: [...lineOf(key).past, step].slice(-limit), future: [] });
         },
-        /** The list before the last edit, or null; `current` becomes the redo step. */
+        /** The step before the last edit, or null; `current` becomes the redo step. */
         undo(key, current) {
             const { past, future } = lineOf(key);
             if (!past.length) return null;
@@ -27,8 +27,20 @@ export function createHistory(limit = LIMIT) {
             lines.set(key, { past: [...past, current], future: future.slice(1) });
             return future[0];
         },
-        clear(key) {
-            lines.delete(key);
+        /** All steps, or those of one `part`. */
+        clear(key, part = null) {
+            if (part === null) {
+                lines.delete(key);
+                return;
+            }
+            const others = (steps) => steps.filter((s) => s.part !== part);
+            const { past, future } = lineOf(key);
+            lines.set(key, { past: others(past), future: others(future) });
+        },
+        /** What undo and redo would answer. */
+        next(key) {
+            const { past, future } = lineOf(key);
+            return { undo: past.at(-1) ?? null, redo: future[0] ?? null };
         },
         can(key) {
             const { past, future } = lineOf(key);

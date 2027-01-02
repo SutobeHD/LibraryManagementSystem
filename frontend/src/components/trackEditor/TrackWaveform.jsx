@@ -6,6 +6,7 @@ import React, {
     useMemo,
     useRef,
     useState,
+    useSyncExternalStore,
 } from 'react';
 import computeBeats from '../waveform/computeBeats';
 import useWaveSurfer from '../waveform/useWaveSurfer';
@@ -14,6 +15,7 @@ import { TRACK_EDITOR_ZOOM_STEPS } from '../../config/constants';
 import { log } from '../../utils/log';
 import { drawMarkers, namesThatFit } from './cueMarkers';
 import { engineOut, leavesLoop, loopEdgeAt, nearestBeat } from './loopModel';
+import { createMetronome } from './metronome';
 import { anchorScroll, wheelNotch, zoomStep } from './wheelZoom';
 
 const OVERVIEW_PX = 48;
@@ -36,6 +38,8 @@ const latestRef = (ref, value) => {
  * (useWaveSurfer + WaveformCanvas) without its editing. Mount it with a `key` per
  * track: a switch destroys the player, its buffer and its AudioContext.
  *
+ * `tempoAt(seconds)` is the BPM of the grid there, `bpm` the one of a track without.
+ * `metronome` clicks on the beats while it plays.
  * `loop` (loopModel.js) repeats while it is on; every jump out of it, also one made here,
  * switches it off and calls `onLoopOff`. `onJump(marker)` is a click on a cue's handle,
  * `onMove(marker, time)` the release of a drag, `onEdge(marker, 'in' | 'out', time)` that of
@@ -46,12 +50,14 @@ const TrackWaveform = forwardRef(function TrackWaveform(
         path,
         grid,
         bpm,
+        tempoAt,
         markers,
         loop,
         zoom,
         volume,
         follow,
         quantize,
+        metronome,
         autoplay,
         playhead,
         notice,
@@ -96,6 +102,7 @@ const TrackWaveform = forwardRef(function TrackWaveform(
     const drawnRef = useRef(null);
     const loopRef = useRef(loop);
     const draggingRef = useRef(false);
+    const metronomeRef = useRef(null);
     // Before every jump: the engine would else pull it back into the loop.
     const leaveLoop = useCallback((time) => {
         if (!isLoopingRef.current || !leavesLoop(loopRef.current, time)) return;
@@ -118,6 +125,12 @@ const TrackWaveform = forwardRef(function TrackWaveform(
         // Without a real grid computeBeats would invent an even one.
         () => (grid.length ? computeBeats(grid, bpm || grid[0].bpm, duration) : []),
         [grid, bpm, duration]
+    );
+
+    // How many lines fit. In whole BPM: a grid that follows a drummer has another tempo at
+    // every beat, and each new number draws all lines again.
+    const tempo = useSyncExternalStore(playhead.subscribe, () =>
+        Math.round(tempoAt(playhead.getTime()))
     );
 
     useEffect(() => {
@@ -328,6 +341,24 @@ const TrackWaveform = forwardRef(function TrackWaveform(
     }, [ready, volume]);
 
     useEffect(() => {
+        if (!ready || !metronome) return undefined;
+        const clicks = createMetronome({
+            player: wavesurfer.current.getMediaElement(),
+            getBeats: () => beatsRef.current,
+            getEnd: () => (isLoopingRef.current ? (loopOutRef.current ?? Infinity) : Infinity),
+        });
+        metronomeRef.current = clicks;
+        return () => {
+            metronomeRef.current = null;
+            clicks.stop();
+        };
+    }, [ready, metronome]);
+
+    useEffect(() => {
+        metronomeRef.current?.update();
+    }, [beats, loop]);
+
+    useEffect(() => {
         latestRef(wantedZoomRef, zoom);
         const ws = wavesurfer.current;
         if (!ready || !ws || zoomRef.current === zoom) return;
@@ -459,7 +490,7 @@ const TrackWaveform = forwardRef(function TrackWaveform(
                 isDragOver={false}
                 beats={beats}
                 duration={duration}
-                bpm={bpm || grid[0]?.bpm || 0}
+                bpm={tempo || bpm || 0}
                 zoom={zoom}
             >
                 {notice && !error && (

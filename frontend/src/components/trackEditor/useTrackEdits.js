@@ -3,13 +3,15 @@ import { fetchTrackEdits } from '../../api/trackEdits';
 import { TRACK_EDITOR_POLL_MS } from '../../config/constants';
 import {
     canEditCues,
+    canEditGrid,
     failedRead,
     isDiscarding,
     isSettled,
     needsPoll,
     withLocalCues,
+    withLocalGrid,
 } from './editorModel.js';
-import { saveQueue } from './editorStore';
+import { editQueues, gridQueue, saveQueue } from './editorStore';
 
 const IDLE = { id: null, status: 'loading', edits: null, message: '' };
 
@@ -24,7 +26,7 @@ const IDLE = { id: null, status: 'loading', edits: null, message: '' };
  * `edits.cues` shows what the user made here, saved or not: `entry` is the save queue's
  * record of the track in `library` (editLibraryOf; '' while none is open), or null. An
  * answer never replaces an edit that is not saved yet. `editable` is false until the cues
- * were read.
+ * were read. `edits.grid`, `gridEntry` and `gridEditable` are the same for the beatgrid.
  */
 export function useTrackEdits(trackId, active, library) {
     const [state, setState] = useState(IDLE);
@@ -39,9 +41,12 @@ export function useTrackEdits(trackId, active, library) {
     const [lastLibrary, setLastLibrary] = useState(library);
     if (library && library !== lastLibrary) setLastLibrary(library);
     const shownLibrary = library || lastLibrary;
-    useEffect(() => saveQueue.setLibrary(library), [library]);
+    useEffect(() => editQueues.forEach((queue) => queue.setLibrary(library)), [library]);
     const entry = useSyncExternalStore(saveQueue.subscribe, () =>
         trackId ? saveQueue.get(shownLibrary, trackId) : null
+    );
+    const gridEntry = useSyncExternalStore(gridQueue.subscribe, () =>
+        trackId ? gridQueue.get(shownLibrary, trackId) : null
     );
 
     const current = state.id === trackId ? state : IDLE;
@@ -58,6 +63,8 @@ export function useTrackEdits(trackId, active, library) {
                 const answer = await fetchTrackEdits(trackId, { signal: controller.signal });
                 if (library && canEditCues(answer.cues))
                     saveQueue.adopt(library, trackId, answer.cues);
+                if (library && canEditGrid(answer.grid))
+                    gridQueue.adopt(library, trackId, answer.grid);
                 failed = false;
                 setState({
                     id: trackId,
@@ -85,7 +92,22 @@ export function useTrackEdits(trackId, active, library) {
         // `settled` ends the polling by itself: `ask` sets no timer then.
     }, [trackId, active, settled, attempt, library]);
 
-    const edits = useMemo(() => withLocalCues(current.edits, entry), [current.edits, entry]);
+    const edits = useMemo(
+        () => withLocalGrid(withLocalCues(current.edits, entry), gridEntry),
+        [current.edits, entry, gridEntry]
+    );
     const editable = !!entry && canEditCues(current.edits?.cues) && !isDiscarding(entry);
-    return { ...current, edits, entry, library: shownLibrary, editable, reload, refresh };
+    const gridEditable =
+        !!gridEntry && canEditGrid(current.edits?.grid) && !isDiscarding(gridEntry);
+    return {
+        ...current,
+        edits,
+        entry,
+        gridEntry,
+        library: shownLibrary,
+        editable,
+        gridEditable,
+        reload,
+        refresh,
+    };
 }

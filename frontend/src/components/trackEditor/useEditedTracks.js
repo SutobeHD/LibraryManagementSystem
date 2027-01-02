@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { fetchEditedTracks } from '../../api/trackEdits';
 import { editedTracks } from './editorModel.js';
-import { saveQueue } from './editorStore';
+import { gridQueue, saveQueue } from './editorStore';
 
 const NO_ROWS = [];
-const NONE = { edited: new Map(), rows: NO_ROWS };
+const NONE = { edited: new Map(), editedGrids: new Map(), rows: NO_ROWS };
 
 /**
  * `edited`: tracks of the open library with a cue edit in this app, a Map of track id to
- * `{ rev, unsaved }`, the same Map until one is added or removed. `rows`: all stored edits
+ * `{ rev, unsaved }`, the same Map until one is added or removed. `editedGrids`: the same
+ * for the beatgrid edits. `rows`: all stored edits
  * as they were when the library was opened (fetchEditedTracks). `library` is the key of the
  * edits; `libraryKey` is '' while none is open and changes with every import.
  */
@@ -27,9 +28,14 @@ export function useEditedTracks(library, libraryKey) {
     }, [library, libraryKey]);
 
     const marks = useSyncExternalStore(saveQueue.subscribe, () => saveQueue.marks(library));
+    const gridMarks = useSyncExternalStore(gridQueue.subscribe, () => gridQueue.marks(library));
     return useMemo(() => {
         if (!library) return NONE;
         const rows = stored.library === library ? stored.rows : NO_ROWS;
-        return { edited: editedTracks(rows, marks), rows };
-    }, [library, stored, marks]);
+        return {
+            edited: editedTracks(rows, marks),
+            editedGrids: editedTracks(rows, gridMarks, 'grid'),
+            rows,
+        };
+    }, [library, stored, marks, gridMarks]);
 }

@@ -47,7 +47,7 @@ const LeftTracksDialog = ({ rows, onClose }) => {
                             No longer in the library
                         </h3>
                         <p className="text-[11px] text-ink-secondary">
-                            The cue edits of these tracks are kept in this app.
+                            The edits of these tracks are kept in this app.
                         </p>
                     </div>
                     <button

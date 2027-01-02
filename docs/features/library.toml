@@ -84,7 +84,6 @@ group = "Playlists"
 name = "Tracks in Playlists (add/remove/reorder)"
 status = "partial"
 test = "testen"
-tested = "2026-11-22"
 desc = "Track hinzufügen (Menü oder Zeile auf eine Playlist im Baum ziehen), entfernen, Drag-Reorder innerhalb der Playlist."
 paths = ["frontend/src/utils/playlistEntries.js", "frontend/src/utils/playlistEntries.test.js", "frontend/src/utils/trackDrag.js", "frontend/src/components/playlistTrackDrag.test.js", "tests/test_live_playlist_ops.py", "tests/test_live_playlist_b11.py", "tests/test_playlist_entry_actions.py"]
 routes = ["/api/playlists/add-track", "/api/playlists/remove-track", "/api/playlists/reorder"]

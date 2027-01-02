@@ -26,6 +26,7 @@ import EditorHeader from './EditorHeader';
 import { stepTime } from './editorKeys';
 import {
     canEditCues,
+    canEditGrid,
     cueNotice,
     editStatus,
     editorTrackId,
@@ -39,6 +40,17 @@ import {
     refreshRows,
 } from './editorModel';
 import EditorTrackList, { COLLECTION, OPENED } from './EditorTrackList';
+import GridBar from './GridBar';
+import {
+    bpmAt,
+    firstBeatAt,
+    gridEnd,
+    gridToPosition,
+    newGrid,
+    scaleGridBpm,
+    setGridBpm,
+    tempoOf,
+} from './gridModel';
 import {
     BEAT_LOOP_DEFAULT,
     BEAT_LOOP_LENGTHS,
@@ -55,14 +67,17 @@ import {
 import { isEditorList } from './openTrackEditor';
 import TrackWaveform from './TrackWaveform';
 import TransportBar from './TransportBar';
-import { useCueEditing } from './useCueEditing';
 import { useEarlierEdits } from './useEarlierEdits';
 import { useEditedTracks } from './useEditedTracks';
+import { useEditing } from './useEditing';
+import { useGridHold } from './useGridHold';
 import { useLostEdits } from './useLostEdits';
 import { useTrackEditorKeys } from './useTrackEditorKeys';
 import { useTrackEdits } from './useTrackEdits';
 
 const NO_CUE = { track: '', id: '' };
+const NO_BEATS = [];
+const GRID_KEY_MS = 10;
 const VOLUME_KEY = 'rb_volume';
 const readVolume = () => {
     const saved = parseFloat(localStorage.getItem(VOLUME_KEY));
@@ -87,7 +102,8 @@ const WaveMessage = ({ text, onRetry }) => (
 
 /**
  * Track-Editor page: one library track with its Rekordbox cues, loops and beatgrid,
- * and the track list below. Cues and loops can be set, moved, named and removed; every change is
+ * and the track list below. Cues and loops can be set, moved, named and removed, the grid
+ * moved, counted anew and given another tempo (cues do not move with it); every change is
  * saved in this app by itself (editorStore.js), never in Rekordbox or on a stick.
  *
  * `request` is the last `{ track, tracks, playlistId }` of openTrackEditor; the page
@@ -112,6 +128,8 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
     const [zoom, setZoom] = useState(TRACK_EDITOR_ZOOM_DEFAULT);
     const [quantize, setQuantize] = useState(true);
     const [follow, setFollow] = useState(true);
+    const [gridOpen, setGridOpen] = useState(false);
+    const [metronome, setMetronome] = useState(false);
     const [volume, setVolume] = useState(readVolume);
     // The cue Delete removes, and the loop: each belongs to one track or wave.
     const [selection, setSelection] = useState(NO_CUE);
@@ -126,11 +144,18 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
 
     const trackId = editorTrackId(track);
     const editLibrary = editLibraryOf(libraryStatus);
-    const { status, edits, entry, library, editable, message, reload, refresh } = useTrackEdits(
-        trackId || null,
-        active,
-        editLibrary
-    );
+    const {
+        status,
+        edits,
+        entry,
+        gridEntry,
+        library,
+        editable,
+        gridEditable,
+        message,
+        reload,
+        refresh,
+    } = useTrackEdits(trackId || null, active, editLibrary);
 
     const show = useCallback(
         (next, options) => {
@@ -210,21 +235,38 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
     // By list, not by `edits`: that one is new with every step of a save.
     const items = canEditCues(edits?.cues) ? edits.cues.items : null;
     const markers = useMemo(() => buildMarkers(items), [items]);
-    const gridPart = edits?.grid;
-    const grid = useMemo(() => gridEntries(gridPart), [gridPart]);
+    const [gridHold, gridPreview] = useGridHold(waveKey, active);
+    const storedBeats = (canEditGrid(edits?.grid) && edits.grid.items) || NO_BEATS;
+    const gridBeats = gridPreview?.key === waveKey ? gridPreview.items : storedBeats;
+    const gridState = edits?.grid?.state;
+    const grid = useMemo(
+        () => gridEntries({ state: gridState, items: gridBeats }),
+        [gridState, gridBeats]
+    );
+    const gridTempo = useMemo(() => tempoOf(gridBeats), [gridBeats]);
+    const tempoAt = useCallback((time) => bpmAt(gridBeats, time * 1000) / 100, [gridBeats]);
 
     useLostEdits(library, active);
-    const { edited, rows: storedRows } = useEditedTracks(library, libraryKey);
-    const editing = useCueEditing({
+    const { edited, editedGrids, rows: storedRows } = useEditedTracks(library, libraryKey);
+    const damagedRev = (part, marks) =>
+        status === 'error' && !part ? (marks.get(trackId)?.rev ?? null) : null;
+    const editing = useEditing({
         trackId,
         title: info?.title || track?.Title,
         library,
-        entry,
-        editable,
         active,
-        damagedRev: status === 'error' && !entry?.part ? (edited.get(trackId)?.rev ?? null) : null,
+        cues: { entry, editable, damagedRev: damagedRev(entry?.part, edited) },
+        grid: {
+            entry: gridEntry,
+            editable: gridEditable,
+            damagedRev: damagedRev(gridEntry?.part, editedGrids),
+        },
         reload,
     });
+    const travel = (direction) => {
+        gridHold.release();
+        editing[direction]();
+    };
     const leftRows = useEarlierEdits(
         {
             library,
@@ -354,6 +396,26 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
         });
     };
 
+    const gridLocked = !gridEditable || !ready;
+    const gridEndMs = gridEnd(Number(info?.duration_s) || 0, ready ? audio.duration : 0);
+    const shiftBy = (ms) => {
+        if (gridLocked || !gridBeats.length) return;
+        gridHold.step({
+            key: waveKey,
+            items: storedBeats,
+            ms,
+            endMs: gridEndMs,
+            change: editing.changeGrid,
+        });
+    };
+    /** `edit(beats, ms, endMs)` of gridModel.js at the playhead. */
+    const editGrid = (edit) => {
+        if (gridLocked) return false;
+        gridHold.release();
+        const ms = waveRef.current.getTime() * 1000;
+        return editing.changeGrid((beats) => edit(beats, ms, gridEndMs));
+    };
+
     const applyLoop = ({ loop: next, error }) => {
         if (error) toast.error(error);
         else setLoop(next);
@@ -445,10 +507,13 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
                 rename(selectedId);
                 break;
             case 'undo':
-                editing.undo();
+                travel('undo');
                 break;
             case 'redo':
-                editing.redo();
+                travel('redo');
+                break;
+            case 'gridShift':
+                if (gridOpen) shiftBy(action.dir * GRID_KEY_MS);
                 break;
             case 'loopIn':
                 markLoopIn();
@@ -482,12 +547,15 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
                 path={info.path}
                 grid={grid}
                 bpm={Number(info.bpm) || 0}
+                tempoAt={tempoAt}
                 markers={markers}
                 loop={loop}
                 zoom={zoom}
                 volume={volume}
                 follow={follow}
                 quantize={quantize}
+                // Its switch is in the grid bar.
+                metronome={metronome && gridOpen}
                 autoplay={autoplay && active}
                 playhead={playhead}
                 notice={gridNotice(edits.grid)}
@@ -522,12 +590,41 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
             <EditorHeader
                 track={track}
                 info={info}
-                status={editStatus({ edits, entry, libraryMode, isOpen: !!editLibrary })}
-                editing={editing}
+                gridBpm={edits?.grid?.source === 'app' ? (gridTempo ?? 0) / 100 : 0}
+                status={editStatus({
+                    edits,
+                    entry,
+                    gridEntry,
+                    libraryMode,
+                    isOpen: !!editLibrary,
+                })}
+                editing={{ ...editing, undo: () => travel('undo'), redo: () => travel('redo') }}
             />
             {track && (
                 <>
                     <div className="flex-1 min-h-[200px] flex flex-col">{wave}</div>
+                    {gridOpen && (
+                        <GridBar
+                            key={waveKey}
+                            beats={gridBeats}
+                            severalTempos={gridBeats.length > 0 && !gridTempo}
+                            tempoAt={tempoAt}
+                            trackBpm={Number(info?.bpm) || 0}
+                            playhead={playhead}
+                            locked={gridLocked}
+                            canDiscard={editing.canDiscardGrid}
+                            metronome={metronome}
+                            onShift={shiftBy}
+                            onRelease={gridHold.release}
+                            onBpm={(bpm) => editGrid((b, ms, end) => setGridBpm(b, bpm, ms, end))}
+                            onScale={(by) => editGrid((b, ms, end) => scaleGridBpm(b, by, ms, end))}
+                            onNewGrid={(bpm) => editGrid((_, ms, end) => newGrid(bpm, ms, end))}
+                            onToPlayhead={() => editGrid(gridToPosition)}
+                            onFirstBeat={() => editGrid(firstBeatAt)}
+                            onMetronome={() => setMetronome((on) => !on)}
+                            onDiscard={editing.discardGrid}
+                        />
+                    )}
                     <TransportBar
                         playhead={playhead}
                         duration={duration}
@@ -538,6 +635,7 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
                         volume={volume}
                         quantize={quantize}
                         follow={follow}
+                        gridOpen={gridOpen}
                         zoom={zoom}
                         canZoomOut={zoom > TRACK_EDITOR_ZOOM_STEPS[0]}
                         canZoomIn={zoom < TRACK_EDITOR_ZOOM_STEPS.at(-1)}
@@ -547,6 +645,7 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
                         onVolume={changeVolume}
                         onQuantize={() => setQuantize((q) => !q)}
                         onFollow={() => setFollow((f) => !f)}
+                        onGrid={() => setGridOpen((open) => !open)}
                         onZoom={zoomBy}
                         loop={loop}
                         hasBeats={hasTempo(grid)}
@@ -600,6 +699,7 @@ const TrackEditorView = ({ request, active = true, libraryStatus, onOpenStudio, 
                     markedId={trackId}
                     markedRow={openRow}
                     edited={edited}
+                    editedGrids={editedGrids}
                     leftRows={leftRows}
                     active={active}
                     onOpen={openFromList}

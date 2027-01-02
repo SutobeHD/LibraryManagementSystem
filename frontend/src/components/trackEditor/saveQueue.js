@@ -1,5 +1,6 @@
-// Saves the cue lists of the Track-Editor page (`/api/track-edits`), pure: client, storage
-// and clock are handed in. One entry per library and track; one request at a time.
+// Saves one part (cue lists, beatgrids) of the Track-Editor page (`/api/track-edits`), pure:
+// client, storage and clock are handed in. One entry per library and track; one request at
+// a time.
 //
 // An unsaved list lies in `storage` before its request goes out and leaves it only after
 // the answer, so a crash, a reload or a backend that is gone loses nothing. Of several
@@ -13,7 +14,6 @@
 
 import { sameCues, withReadonly } from './cueModel.js';
 
-const PREFIX = 'lms.trackEdits.pending|';
 // Lists sent without an answer that are remembered, to know our own edit again.
 const MAX_SENT = 5;
 // The routes' own words (app/track_edits/routes.py `_known`); any other 404 is not about
@@ -35,6 +35,14 @@ function readError(err) {
     return { status, detail, message: message || err?.message || `Error ${status}` };
 }
 
+const asItIs = (items) => items;
+
+/**
+ * The defaults are those of the cue lists. Another part has its own `same` (two lists, in
+ * order or not), `prefix` and `pack` / `unpack` in the storage, and its name in the log.
+ * `merge(items, other)` keeps what only Rekordbox may change, as in `other`; null for a
+ * part without such entries.
+ */
 export function createSaveQueue({
     client,
     storage,
@@ -43,6 +51,12 @@ export function createSaveQueue({
     log = () => {},
     onReplaced = () => {},
     onTrouble = () => {},
+    same = sameCues,
+    merge = withReadonly,
+    prefix = 'lms.trackEdits.pending|',
+    what = 'cue edit',
+    pack = asItIs,
+    unpack = asItIs,
 }) {
     const entries = new Map();
     const listeners = new Set();
@@ -64,7 +78,8 @@ export function createSaveQueue({
 
     // ---------------------------------------------------------------- storage
 
-    const storageKey = (e) => PREFIX + keyOf(e.library, e.trackId);
+    const mapSent = (sent, fn) => sent.map((s) => (s === 'discard' ? s : fn(s)));
+    const storageKey = (e) => prefix + keyOf(e.library, e.trackId);
 
     function persist(e) {
         try {
@@ -72,15 +87,17 @@ export function createSaveQueue({
                 storage.removeItem(storageKey(e));
                 return;
             }
-            const { library: lib, trackId, op, items, rev, base_token, sent } = e;
+            const { library: lib, trackId, op, rev, base_token } = e;
             const title = e.title || undefined;
+            const items = pack(e.items);
+            const sent = mapSent(e.sent, pack);
             storage.setItem(
                 storageKey(e),
                 JSON.stringify({ library: lib, trackId, title, op, items, rev, base_token, sent })
             );
         } catch (err) {
             // Full or blocked: the edit is still saved below, it only has no safety net.
-            log('unsaved cue edit not kept in localStorage', err);
+            log(`unsaved ${what} not kept in localStorage`, err);
         }
     }
 
@@ -89,28 +106,28 @@ export function createSaveQueue({
         try {
             keys = Array.from({ length: storage.length }, (_, i) => storage.key(i));
         } catch (err) {
-            log('unsaved cue edits not readable', err);
+            log(`unsaved ${what}s not readable`, err);
         }
         for (const key of keys) {
-            if (!key?.startsWith(`${PREFIX}${lib}|`)) continue;
+            if (!key?.startsWith(`${prefix}${lib}|`)) continue;
             try {
                 const kept = JSON.parse(storage.getItem(key));
                 if (kept.library !== lib || get(lib, kept.trackId)?.dirty) continue;
-                if (!Array.isArray(kept.items)) throw new Error('no cue list');
+                if (!Array.isArray(kept.items)) throw new Error('no list');
                 entries.set(keyOf(lib, kept.trackId), {
                     ...blank(lib, String(kept.trackId)),
                     title: typeof kept.title === 'string' ? kept.title : '',
                     op: kept.op === 'discard' ? 'discard' : 'put',
-                    items: kept.items,
+                    items: unpack(kept.items),
                     rev: kept.rev,
                     base_token: kept.base_token,
-                    sent: Array.isArray(kept.sent) ? kept.sent : [],
+                    sent: Array.isArray(kept.sent) ? mapSent(kept.sent, unpack) : [],
                     dirty: true,
                     status: 'waiting',
                     order: ++order,
                 });
             } catch (err) {
-                log(`unsaved cue edit ${key} is not readable`, err);
+                log(`unsaved ${what} ${key} is not readable`, err);
             }
         }
     }
@@ -139,12 +156,11 @@ export function createSaveQueue({
         order: 0,
     });
 
-    /** The server's state becomes the entry's; the same cues keep their array. */
+    /** The server's state becomes the entry's; the same list keeps its array. */
     function settle(e, part) {
-        const same = sameCues(e.items, part.items);
         return patch(e, {
             part,
-            items: same ? e.items : part.items,
+            items: same(e.items, part.items) ? e.items : part.items,
             rev: part.rev,
             base_token: part.base_token,
             op: 'put',
@@ -316,11 +332,11 @@ export function createSaveQueue({
                 pause(e, reason);
                 return;
             }
-            log(`cue edit of track ${e.trackId} not saved: the track has left the library`);
+            log(`${what} of track ${e.trackId} not saved: the track has left the library`);
             onTrouble(patch(e, { status: 'stuck', message, lost: true }));
             return;
         }
-        log(`cue edit of track ${e.trackId} refused (${status}): ${message}`);
+        log(`${what} of track ${e.trackId} refused (${status}): ${message}`);
         onTrouble(patch(e, { status: 'stuck', message }));
     }
 
@@ -333,7 +349,7 @@ export function createSaveQueue({
 
     function conflicting(e, { reason, current }, message) {
         const isOurs = (sent) =>
-            sent === 'discard' ? current.source === 'rekordbox' : sameCues(sent, current.items);
+            sent === 'discard' ? current.source === 'rekordbox' : same(sent, current.items);
         if (reason === 'rev' && current.state !== 'error' && e.sent.some(isOurs)) {
             // Our own edit arrived, only its answer did not.
             persist(
@@ -378,7 +394,7 @@ export function createSaveQueue({
             persist(
                 wait(now, {
                     part,
-                    items: withReadonly(now.items, part.items),
+                    items: merge(now.items, part.items),
                     rev: part.rev,
                     base_token: part.base_token,
                     sent: [],
@@ -419,7 +435,7 @@ export function createSaveQueue({
             pump();
         },
 
-        /** The cues part of a GET. An unsaved edit stays, and so does a newer answer. */
+        /** This part of a GET. An unsaved edit stays, and so does a newer answer. */
         adopt(lib, trackId, part) {
             const e = get(lib, trackId);
             if (e?.dirty) {
@@ -488,17 +504,15 @@ export function createSaveQueue({
             if (!e?.conflict) return;
             const { reason, current } = e.conflict;
             const moved = reason === 'base_moved';
+            const rebase = !!merge && moved && current.source === 'app';
             if (keep) {
                 change(e, {
                     title: title || e.title,
                     op: 'put',
                     rev: current.rev,
                     base_token: moved ? current.current_token : current.base_token,
-                    items:
-                        moved && current.source === 'app'
-                            ? e.items
-                            : withReadonly(e.items, current.items),
-                    rebase: moved && current.source === 'app',
+                    items: !merge || rebase ? e.items : merge(e.items, current.items),
+                    rebase,
                     conflict: null,
                     status: 'waiting',
                     message: '',

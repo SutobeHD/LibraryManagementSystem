@@ -27,6 +27,7 @@ const Artwork = ({ path }) => {
 /** `status` is the line of editStatus; its Retry or its choice goes to `onAction`. */
 const Status = ({ status, onAction }) => {
     const { text, tone, action, detail } = status;
+    const act = () => onAction(status);
     return (
         <span
             role="status"
@@ -37,7 +38,7 @@ const Status = ({ status, onAction }) => {
             {tone === 'warn' ? (
                 <button
                     type="button"
-                    onClick={() => onAction(action)}
+                    onClick={act}
                     className="truncate text-amber2 underline underline-offset-2 hover:text-amber2-hover"
                 >
                     {text}
@@ -49,7 +50,7 @@ const Status = ({ status, onAction }) => {
                 </span>
             )}
             {tone === 'bad' && action && (
-                <button type="button" onClick={() => onAction(action)} className={BUTTON}>
+                <button type="button" onClick={act} className={BUTTON}>
                     Retry
                 </button>
             )}
@@ -57,19 +58,22 @@ const Status = ({ status, onAction }) => {
     );
 };
 
-/** Open track, where its cues come from, and the buttons for the edits as a whole. */
-const EditorHeader = ({ track, info, status, editing }) => {
+/**
+ * Open track, where its cues come from, and the buttons for the edits as a whole. `gridBpm`
+ * is the tempo of a grid that was edited here, 0 without one.
+ */
+const EditorHeader = ({ track, info, gridBpm, status, editing }) => {
     if (!track) {
         return (
             <header className="h-12 shrink-0 px-[10px] flex items-center gap-3 bg-mx-shell border-b border-line-subtle">
                 <h1 className="text-[14px] font-semibold text-ink-primary">Track-Editor</h1>
                 <span className="text-[12px] text-ink-secondary">
-                    Double-click a track to edit its cues and loops
+                    Double-click a track to edit its cues, loops and beatgrid
                 </span>
             </header>
         );
     }
-    const bpm = Number(info?.bpm ?? track.BPM) || 0;
+    const bpm = gridBpm || Number(info?.bpm ?? track.BPM) || 0;
     const key = info?.key || track.Key;
     return (
         <header className="h-12 shrink-0 px-[10px] flex items-center gap-3 bg-mx-shell border-b border-line-subtle">
