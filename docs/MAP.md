@@ -350,6 +350,8 @@
 | `frontend/src/utils/openExternal.test.js` | node:test — `node --test frontend/src/utils/openExternal.test.js` |
 | `frontend/src/utils/playerState.js` | Mini-player decisions without the DOM (components/Player.jsx). |
 | `frontend/src/utils/playerState.test.js` | playerState: which play / pause events of the <audio> element set the button, and what the mini-player takes … |
+| `frontend/src/utils/playlistAnalysis.js` | "Analysieren..." in the playlist tree: analyses every track of a playlist with one `POST /api/library/analyze… |
+| `frontend/src/utils/playlistAnalysis.test.js` | node --test frontend/src/utils/playlistAnalysis.test.js "Analysieren..." on a playlist: one analyze-batch req… |
 | `frontend/src/utils/playlistCopy.js` | "Duplizieren" in the playlist tree: a copy with the same content, or a text that says what is missing. |
 | `frontend/src/utils/playlistCopy.test.js` | Backend stand-in with the answers of app/main.py. |
 | `frontend/src/utils/playlistEntries.js` | Which stored playlist entry a table row stands for. |

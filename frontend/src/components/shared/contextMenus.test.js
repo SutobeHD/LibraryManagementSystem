@@ -335,6 +335,7 @@ test('playlist menu per node type, root without rename/duplicate/delete', () => 
     const playlist = { ID: '5', Name: 'Peak', Type: '1' };
     assert.deepEqual(ids(playlistMenuItems(playlist, handlers)), [
         'show-tracks',
+        'analyze',
         'rename',
         'duplicate',
         'export-xml',
@@ -345,18 +346,24 @@ test('playlist menu per node type, root without rename/duplicate/delete', () => 
         'new-smart',
     ]);
     const smart = playlistMenuItems({ ID: '6', Name: 'Smart', Type: '4' }, handlers);
-    assert.deepEqual(ids(smart).slice(0, 2), ['show-tracks', 'edit-smart']);
+    assert.deepEqual(ids(smart).slice(0, 3), ['show-tracks', 'analyze', 'edit-smart']);
     const folder = playlistMenuItems({ ID: '3', Name: 'Sets', Type: '0' }, handlers);
     assert.equal(byId(folder, 'show-tracks'), undefined);
+    assert.equal(byId(folder, 'analyze'), undefined);
 
     const root = playlistMenuItems({ ID: 'ROOT', Name: 'Collection', Type: '0' }, handlers);
     assert.deepEqual(ids(root), ['export-xml', '|', 'new-folder', 'new-playlist', 'new-smart']);
     assert.equal(byId(root, 'export-xml').label, 'Export collection as Rekordbox XML');
 
+    // An XML library has no analysis: no handler, no item.
+    assert.equal(byId(playlistMenuItems(playlist, {}), 'analyze'), undefined);
+
     byId(playlistMenuItems(playlist, handlers), 'delete').onSelect();
+    byId(smart, 'analyze').onSelect();
     byId(folder, 'new-playlist').onSelect();
     assert.deepEqual(calls, [
         ['remove', playlist],
+        ['analyze', { ID: '6', Name: 'Smart', Type: '4' }],
         ['createPlaylist', { ID: '3', Name: 'Sets', Type: '0' }],
     ]);
 });

@@ -178,10 +178,11 @@ export function columnMenuItems(columns, visible, toggle) {
 export const isRootNode = (node) => String(node?.ID) === 'ROOT';
 
 /**
- * a: { select, editSmart, rename, duplicate, exportXml, remove,
+ * a: { select, analyze?, editSmart, rename, duplicate, exportXml, remove,
  *      createFolder(node), createPlaylist(node), createSmart(node) }
  * The root has no rename / duplicate / delete (they act on a real playlist row);
- * its XML export covers the whole collection.
+ * its XML export covers the whole collection. Without `analyze` (XML library) the item is
+ * left out.
  */
 export function playlistMenuItems(node, a) {
     const root = isRootNode(node);
@@ -193,6 +194,13 @@ export function playlistMenuItems(node, a) {
             icon: ListMusic,
             onSelect: () => a.select(node),
         },
+        hasTracks &&
+            a.analyze && {
+                id: 'analyze',
+                label: 'Analysieren…',
+                icon: Activity,
+                onSelect: () => a.analyze(node),
+            },
         node.Type === '4' && {
             id: 'edit-smart',
             label: 'Bedingungen bearbeiten',
