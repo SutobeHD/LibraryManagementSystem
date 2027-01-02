@@ -12,6 +12,8 @@ import { fileURLToPath } from 'node:url';
 
 import { createServer } from 'vite';
 
+import { FOLDER_OPEN_HOLD_MS } from '../config/constants.js';
+
 const TREE = [
     { ID: '10', Name: 'Warmup', Type: '1', ParentID: 'ROOT' },
     {
@@ -19,11 +21,21 @@ const TREE = [
         Name: 'Sets',
         Type: '0',
         ParentID: 'ROOT',
-        Children: [{ ID: '21', Name: 'Peak', Type: '1', ParentID: '20' }],
+        Children: [
+            { ID: '21', Name: 'Peak', Type: '1', ParentID: '20' },
+            {
+                ID: '22',
+                Name: 'Old sets',
+                Type: '0',
+                ParentID: '20',
+                Children: [{ ID: '23', Name: 'Closing', Type: '1', ParentID: '22' }],
+            },
+        ],
     },
     { ID: '30', Name: 'Fast', Type: '4', ParentID: 'ROOT' },
 ];
 const [PLAYLIST, FOLDER, SMART] = TREE;
+const CLOSED_FOLDER = FOLDER.Children[1]; // only the first level starts open
 const TRACKS = ['501', '502', '503'].map((id) => ({ id, Title: `T${id}`, Artist: 'A', BPM: 128 }));
 
 // PlaylistBrowser's first useState calls are tree, selected playlist, collection shown,
@@ -32,11 +44,17 @@ const React = createRequire(import.meta.url)('react');
 const jsxRuntimes = ['react/jsx-runtime', 'react/jsx-dev-runtime'].map(
     createRequire(import.meta.url)
 );
-const real = { useState: React.useState, useLayoutEffect: React.useLayoutEffect };
+const real = {
+    useState: React.useState,
+    useLayoutEffect: React.useLayoutEffect,
+    useEffect: React.useEffect,
+};
 const realJsx = jsxRuntimes.map((runtime) => ({ ...runtime }));
 let seeds = [];
 let marks = [];
 let elements = [];
+let nodes = []; // the PlaylistNode elements, to mount one of them alone
+let cleanups = null; // a list: effects run and leave their cleanup here
 const calls = (globalThis.__dragTestCalls = []);
 
 let vite;
@@ -53,12 +71,17 @@ before(async () => {
     React.useLayoutEffect = (effect, deps) => {
         if (!deps) effect();
     };
+    // The server runs no effects; `mountNode` needs those of a tree node.
+    React.useEffect = (effect) => {
+        if (cleanups) cleanups.push(effect());
+    };
     for (const runtime of jsxRuntimes) {
         for (const name of ['jsx', 'jsxs', 'jsxDEV']) {
             const make = runtime[name];
             if (!make) continue;
             runtime[name] = (type, props, ...rest) => {
                 if (typeof type === 'string') elements.push({ type, props });
+                else if (type.name === 'PlaylistNode') nodes.push({ type, props });
                 return make(type, props, ...rest);
             };
         }
@@ -109,6 +132,7 @@ before(async () => {
     /** Renders the view with `selected` open (null: the Collection) and returns its parts. */
     show = (selected) => {
         elements = [];
+        nodes = [];
         seeds = [TREE, selected, !selected, selected ? TRACKS : [], TRACKS];
         renderToStaticMarkup(React.createElement(Browser, { libraryStatus: { mode: 'live' } }));
         marks = [];
@@ -116,6 +140,18 @@ before(async () => {
         return {
             rows: trackRows(),
             node: ({ ID }) => elements.find((e) => e.props['data-pl-id'] === ID).props,
+            mountNode: ({ ID }) => {
+                const { type, props } = nodes.find((n) => n.props.node.ID === ID);
+                elements = [];
+                cleanups = [];
+                renderToStaticMarkup(React.createElement(type, props));
+                const unmount = cleanups;
+                cleanups = null;
+                return {
+                    row: elements.find((e) => e.props['data-pl-id'] === ID).props,
+                    unmount: () => unmount.forEach((cleanup) => cleanup?.()),
+                };
+            },
             root: elements.find((e) => e.props.onDrop && has(e, 'pb-4')).props,
         };
     };
@@ -166,6 +202,12 @@ const startDrag = (from) => {
             dataTransfer.readable = true;
             return { allowed: e.prevented, effect: dataTransfer.dropEffect, mark: marks.at(-1) };
         },
+        leave: (target, to = null) =>
+            fire((e) => {
+                e.relatedTarget = to;
+                e.currentTarget.contains = (other) => other === 'inside the row';
+                target.onDragLeave(e);
+            }),
         // Fired even where `dragover` refused, a browser would not do that.
         drop: (target) => fire(target.onDrop),
     };
@@ -268,4 +310,83 @@ test('a table that does not ask for it keeps its rows in place', () => {
         assert.equal(row.draggable, false);
         assert.deepEqual(startDrag(row).dataTransfer.types, []);
     }
+});
+
+/** Runs `steps` on a stopped clock; `opened()` tells whether a folder was opened since. */
+const onStoppedClock = (t, steps) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const page = (globalThis.document = new EventTarget());
+    try {
+        steps({
+            page,
+            wait: (ms) => t.mock.timers.tick(ms),
+            opened: () => marks.includes(true),
+        });
+    } finally {
+        delete globalThis.document;
+    }
+};
+
+test('a closed folder opens when a track is held over it, and takes no track itself', (t) => {
+    assert.ok(FOLDER_OPEN_HOLD_MS >= 600 && FOLDER_OPEN_HOLD_MS <= 800);
+    const { rows, node } = show(null);
+    onStoppedClock(t, ({ wait, opened }) => {
+        const folder = node(CLOSED_FOLDER);
+        const drag = startDrag(rows[0]);
+        // The browser repeats `dragover` also while the pointer rests.
+        assert.deepEqual(drag.over(folder), { allowed: false, effect: 'none', mark: null });
+        wait(FOLDER_OPEN_HOLD_MS / 2);
+        drag.over(folder);
+        drag.leave(folder, 'inside the row'); // from the icon to the name
+        wait(FOLDER_OPEN_HOLD_MS / 2 - 1);
+        assert.equal(opened(), false);
+        wait(1);
+        assert.equal(opened(), true);
+    });
+    assert.deepEqual(calls, []);
+});
+
+test('leaving the folder, dropping, ending the drag or unmounting stops the wait', (t) => {
+    const { rows, mountNode } = show(null);
+    onStoppedClock(t, ({ page, wait, opened }) => {
+        const ends = {
+            leave: (drag, { row }) => drag.leave(row, 'another row'),
+            'leave the window': (drag, { row }) => drag.leave(row),
+            drop: (drag, { row }) => drag.drop(row),
+            'drag end': () => page.dispatchEvent(new Event('dragend')),
+            unmount: (drag, { unmount }) => unmount(),
+        };
+        for (const [name, end] of Object.entries(ends)) {
+            const folder = mountNode(CLOSED_FOLDER);
+            const drag = startDrag(rows[0]);
+            drag.over(folder.row);
+            wait(FOLDER_OPEN_HOLD_MS - 1);
+            end(drag, folder);
+            wait(FOLDER_OPEN_HOLD_MS * 2);
+            assert.equal(opened(), false, name);
+            // Coming back starts from zero.
+            drag.over(folder.row);
+            wait(FOLDER_OPEN_HOLD_MS - 1);
+            assert.equal(opened(), false, name);
+            wait(1);
+            assert.equal(opened(), true, name);
+        }
+    });
+});
+
+test('nothing opens over an open folder, a playlist or while a tree node is dragged', (t) => {
+    const { rows, node } = show(null);
+    onStoppedClock(t, ({ wait, opened }) => {
+        for (const [from, over] of [
+            [rows[0], FOLDER],
+            [rows[0], PLAYLIST],
+            [rows[0], SMART],
+            [node(PLAYLIST), CLOSED_FOLDER],
+            [node(FOLDER), CLOSED_FOLDER],
+        ]) {
+            startDrag(from).over(node(over));
+            wait(FOLDER_OPEN_HOLD_MS * 2);
+            assert.equal(opened(), false, over.Name);
+        }
+    });
 });

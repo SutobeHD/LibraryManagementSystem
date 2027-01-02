@@ -3750,6 +3750,7 @@ Frontend-wide constants.
 - `LIBRARY_NOTICE_TOAST_MS()`
 - `LIBRARY_NOTICE_SEEN_KEY()`
 - `SYNC_MISSING_MAX_ROWS()` — Missing tracks one SoundCloud sync result row lists before "+N weitere".
+- `FOLDER_OPEN_HOLD_MS()` — How long a dragged track has to be held over a closed folder of the playlist tree until the folder …
 - `MATCH_INSPECTOR_MAX_ROWS()` — Matches the match inspector renders before "+N weitere"; its filter searches all of them.
 - `SC_SYNC_TIMEOUT_MS()` — Axios timeout for SoundCloud sync, sync-all, merge and the match preview.
 
@@ -4175,6 +4176,7 @@ What a track row dragged onto the playlist tree may do.
 - `TRACK_DRAG_TYPE()` — What a track row dragged onto the playlist tree may do.
 - `offerTrack()` — export const isTrackDrag = (dataTransfer) => Array.from(dataTransfer?.types ??
 - `trackDroppedOn()` — export const trackOverNode = (e, node) => { e.stopPropagation(); if (!takesTracks(node)) { e.dataTr…
+- `folderHold()` — Opens a closed folder while a track is held over it.
 
 ### `frontend/src/utils/trackRefresh.js`
 
