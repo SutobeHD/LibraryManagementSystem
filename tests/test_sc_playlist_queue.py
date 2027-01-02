@@ -7,6 +7,7 @@ and a forced second click started a second download beside the running one.
 
 from __future__ import annotations
 
+import os
 import random
 import sqlite3
 import struct
@@ -613,6 +614,31 @@ def test_files_that_cannot_be_checked_are_downloaded(
     index = _aiff_library(_pcm(tmp_path / "a.aiff"))
     index.prepare([{"title": "Night Drive", "artist": "Lena K", "duration": 200_000}])
     assert index.find(**_SC) is None
+
+
+@pytest.mark.parametrize("prepared", [False, True], ids=["before-prepare", "before-find"])
+def test_a_file_on_a_locked_drive_costs_no_other_track_its_hit(
+    tmp_path, origin_store, monkeypatch, prepared
+) -> None:
+    """``Path.is_file`` raises for what it does not know as "not there" (BitLocker)."""
+    row = {"Artist": "Lena K", "TotalTime": 200.0, "Bitrate": 1411}
+    names = ("a", "locked", "z")
+    files = {n: _pcm(tmp_path / f"{n}.aiff", seed) for seed, n in enumerate(names)}
+    index = LibraryIndex({n: {**row, "Title": n, "path": str(f)} for n, f in files.items()})
+    wanted = [{"title": n, "artist": "Lena K", "duration": 200_000} for n in names]
+    if prepared:
+        index.prepare(wanted)
+    stat = os.stat
+
+    def locked(path: Any, *args: Any, **kw: Any) -> os.stat_result:
+        if path in (files["locked"], str(files["locked"])):
+            raise OSError(22, "locked", str(path), -2144272384)
+        return stat(path, *args, **kw)
+
+    monkeypatch.setattr(os, "stat", locked)
+    index.prepare(wanted)
+    hits = [index.find(title=n, artist="Lena K", duration_ms=200_000) is not None for n in names]
+    assert hits == [True, False, True]
 
 
 def test_a_better_copy_wins_over_a_lossless_file_made_from_an_mp3(tmp_path, origin_store) -> None:

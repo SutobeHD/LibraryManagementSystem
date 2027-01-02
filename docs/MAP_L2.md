@@ -8753,6 +8753,7 @@ A playlist download: limited parallel work, no second import, SoundCloud's order
 - `test_a_converted_file_that_was_away_a_moment_ago_stays_one()` — The drive was off when the Low quality list asked, and is back for the download.
 - `test_a_prepared_index_answers_without_reading_the_store_again()` — ``find`` runs on the event loop, ``prepare`` in a thread before it.
 - `test_files_that_cannot_be_checked_are_downloaded()`
+- `test_a_file_on_a_locked_drive_costs_no_other_track_its_hit()` — ``Path.is_file`` raises for what it does not know as "not there" (BitLocker).
 - `test_a_better_copy_wins_over_a_lossless_file_made_from_an_mp3()`
 - `test_a_library_track_is_linked_and_not_downloaded()`
 - `test_linking_never_holds_up_the_request()` — 60 links in the request took about 10 s, the UI's request timeout.

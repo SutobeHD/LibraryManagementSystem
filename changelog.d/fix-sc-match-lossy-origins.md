@@ -9,3 +9,5 @@
     the download and the "Low quality" list still went by the old file.
   - Fixed: a track whose MP3 inside a WAV breaks off early was linked instead
     of downloaded, and a large cover counted as audio quality.
+  - Fixed: a library file on a locked drive (BitLocker) is treated as missing
+    and no longer disturbs the check of the other tracks of the playlist.

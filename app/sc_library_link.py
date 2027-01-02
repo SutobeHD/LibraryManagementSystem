@@ -10,6 +10,7 @@ was made from. Everything in doubt is a miss, and the caller downloads as before
 from __future__ import annotations
 
 import logging
+import os
 import re
 import unicodedata
 from collections.abc import Iterable, Mapping
@@ -189,7 +190,7 @@ class LibraryIndex:
 
         self._judged.update(dict.fromkeys(new))
         try:
-            there = {tid: h for tid, h in new.items() if h.path.is_file()}
+            there = {tid: h for tid, h in new.items() if os.path.isfile(h.path)}
             known = scanner.origins_now(
                 [
                     {"ID": tid, "path": str(h.path), "TotalTime": h.length_s}
@@ -218,5 +219,6 @@ class LibraryIndex:
         hits = [h for h in (self._judged[n.track_id] for n in near) if h is not None]
         # Duplicates in the library: the best file, then the first id.
         hits.sort(key=lambda h: (not h.lossless, -h.bitrate, h.track_id))
-        # A row whose file is gone would put a dead track into the playlist.
-        return next((h for h in hits if h.path.is_file()), None)
+        # A row whose file is gone would put a dead track into the playlist. Not Path.is_file:
+        # that raises for a locked drive.
+        return next((h for h in hits if os.path.isfile(h.path)), None)
