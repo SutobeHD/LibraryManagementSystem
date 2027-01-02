@@ -83,15 +83,30 @@ const isSound = (b) =>
     b.beat <= BEATS_PER_BAR &&
     b.time_ms >= 0;
 
-/** Rekordbox may store beats the server only takes unchanged: they stay out of an edit. */
+const stepOf = (beat) => MS_X100 / beat.bpm_x100;
+
+/**
+ * Rekordbox may store beats the server only takes unchanged: they stay out of an edit. Where
+ * the time goes back by one beat, one of the two is a stray: the one further from where the
+ * beat before them (or else the one after them) puts it. Going back further is a second grid.
+ */
 function sound(beats) {
+    const good = beats.filter(isSound);
     const out = [];
-    for (const b of beats)
-        if (isSound(b) && !(out.length && b.time_ms <= out.at(-1).time_ms)) out.push(b);
+    for (const [i, b] of good.entries()) {
+        const last = out.at(-1);
+        if (last && b.time_ms <= last.time_ms) {
+            const before = out.at(-2);
+            const after = good[i + 1];
+            if (before ? b.time_ms <= before.time_ms : !after) continue;
+            const due = before ? before.time_ms + stepOf(before) : after.time_ms - stepOf(b);
+            if (Math.abs(last.time_ms - due) <= Math.abs(b.time_ms - due)) continue;
+            out.pop();
+        }
+        out.push(b);
+    }
     return out.length === beats.length ? beats : out;
 }
-
-const stepOf = (beat) => MS_X100 / beat.bpm_x100;
 
 /** Beats the wave shows from entry `i` up to the next one: it fills gaps (beatGrid.js). */
 function shownFrom(beats, i) {
@@ -118,20 +133,21 @@ const countOn = (beat, n) =>
     ((((beat - 1 + n) % BEATS_PER_BAR) + BEATS_PER_BAR) % BEATS_PER_BAR) + 1;
 
 // Moved grid -> the one it was made from and how far it is from there. A beat pushed out
-// of the track comes back with the way back, over any number of moves.
+// of the track comes back with the way back, over any number of moves. `counted`: its beats
+// have new numbers, so the server no longer takes those outside of the track.
 const origins = new WeakMap();
 
 /** Moves all beats by `ms`; those outside of 0 and `endMs` are left out. */
 export function shiftGrid(beats, ms, endMs) {
-    const { full, by } = origins.get(beats) || { full: beats, by: 0 };
+    const { full, by, counted } = origins.get(beats) || { full: beats, by: 0 };
     const total = by + Math.round(ms);
     if (total === by) return { items: beats };
-    if (!total) return { items: full };
+    if (!total && !counted) return { items: full };
     const items = sound(full)
         .map((b) => ({ ...b, time_ms: b.time_ms + total }))
         .filter((b) => b.time_ms >= 0 && b.time_ms <= endMs);
     if (!items.length) return { items: beats };
-    origins.set(items, { full, by: total });
+    origins.set(items, { full, by: total, counted });
     return { items };
 }
 
@@ -142,8 +158,8 @@ export function gridToPosition(beats, ms, endMs) {
     return shiftGrid(beats, ms - nearest(list, ms).ms, endMs);
 }
 
-/** The beat next to `ms` becomes the 1, all others count from there. */
-export function firstBeatAt(beats, ms) {
+/** The beat next to `ms` becomes the 1, all others up to `endMs` count from there. */
+export function firstBeatAt(beats, ms, endMs) {
     const list = sound(beats);
     if (!list.length) return { error: NO_GRID };
     const { index, k } = nearest(list, ms);
@@ -157,9 +173,12 @@ export function firstBeatAt(beats, ms) {
     for (let i = 0; i < all.length - 1; i++) places.push(places[i] + shownFrom(all, i));
     const one = places[skip + index] + k;
     const full = all.map((b, i) => ({ ...b, beat: countOn(1, places[i] - one) }));
-    const items = list.map((b, i) => ({ ...b, beat: full[skip + i].beat }));
-    if (origin) origins.set(items, { full, by });
-    return { items: sameGrid(items, beats) ? beats : items };
+    const renumbered = list.map((b, i) => ({ ...b, beat: full[skip + i].beat }));
+    if (sameGrid(renumbered, beats)) return { items: beats };
+    const items = renumbered.filter((b) => b.time_ms <= endMs);
+    if (!items.length) return { items: beats };
+    if (origin || items.length < list.length) origins.set(items, { full, by, counted: true });
+    return { items };
 }
 
 /** An even grid through the whole track with beat number `beat` at `ms`. */

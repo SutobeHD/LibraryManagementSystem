@@ -98,16 +98,16 @@ test('grid: the nearest beat goes to the playhead and takes the others along', (
 });
 
 test('grid: "this beat is 1" counts in fours both ways and keeps the times', () => {
-    const { items } = firstBeatAt(GRID, 1490);
+    const { items } = firstBeatAt(GRID, 1490, END);
     assert.equal(counts(items), '2341234123412341');
     assert.deepEqual(times(items), times(GRID));
-    assert.equal(counts(firstBeatAt(TWO, 4600).items), '4123412341234123');
-    assert.equal(firstBeatAt(GRID, 5).items, GRID);
+    assert.equal(counts(firstBeatAt(TWO, 4600, END).items), '4123412341234123');
+    assert.equal(firstBeatAt(GRID, 5, END).items, GRID);
     // One entry per tempo: the count goes by the beats shown between them.
     const sparse = [GRID[0], { time_ms: 3005, bpm_x100: 6000, beat: 3 }];
-    assert.equal(counts(firstBeatAt(sparse, 500).items), '42');
+    assert.equal(counts(firstBeatAt(sparse, 500, END).items), '42');
     const shown = (beats) => expandBeatGrid(gridEntries({ state: 'ok', items: beats }), 8);
-    const one = shown(firstBeatAt(sparse, 500).items);
+    const one = shown(firstBeatAt(sparse, 500, END).items);
     assert.equal(one.map((b) => b.beat).join(''), '41234123412'.slice(0, one.length));
 });
 
@@ -119,11 +119,11 @@ test('grid: "this beat is 1" keeps the beats a shift pushed out', () => {
     ]) {
         const moved = shiftGrid(GRID, ms, endMs).items;
         assert.equal(moved.length, left);
-        const one = firstBeatAt(moved, 2005 + ms).items;
+        const one = firstBeatAt(moved, 2005 + ms, endMs).items;
         assert.deepEqual(times(one), times(moved));
         assert.equal(one.find((b) => b.time_ms === 2005 + ms).beat, 1);
         // 2005 ms was a 1 already: now the beat before it.
-        const other = firstBeatAt(one, 1505 + ms).items;
+        const other = firstBeatAt(one, 1505 + ms, endMs).items;
         assert.equal(other.find((b) => b.time_ms === 1505 + ms).beat, 1);
         const back = shiftGrid(other, -ms, endMs).items;
         assert.deepEqual(times(back), times(GRID));
@@ -133,12 +133,12 @@ test('grid: "this beat is 1" keeps the beats a shift pushed out', () => {
         assert.deepEqual(shiftGrid(half, -ms / 2, endMs).items, back);
     }
     // The beat next to 0 is the one shown, not the nearer one that is out.
-    const out = firstBeatAt(shiftGrid(GRID, -10, END).items, 0).items;
+    const out = firstBeatAt(shiftGrid(GRID, -10, END).items, 0, END).items;
     assert.deepEqual(out[0], { time_ms: 495, bpm_x100: 12000, beat: 1 });
     assert.equal(counts(shiftGrid(out, 10, END).items), '4123412341234123');
     // Beats only Rekordbox may keep do not come back with an edit in between.
     const odd = [{ time_ms: 5, bpm_x100: 0, beat: 1 }, ...GRID.slice(1)];
-    const edited = firstBeatAt(shiftGrid(odd, -600, END).items, 405).items;
+    const edited = firstBeatAt(shiftGrid(odd, -600, END).items, 405, END).items;
     assert.deepEqual(times(shiftGrid(edited, 600, END).items), times(GRID.slice(1)));
 });
 
@@ -208,6 +208,54 @@ test('grid: a second grid behind the first is left out of an edit', () => {
     const both = [...GRID, ...even(54, 167, 7, 3)];
     assert.deepEqual(shiftGrid(both, 10, END).items, shiftGrid(GRID, 10, END).items);
     assert.equal(shiftGrid(shiftGrid(both, 10, END).items, -10, END).items, both);
+});
+
+test('grid: one stray beat goes alone, the good ones around it stay', () => {
+    const good = shiftGrid(GRID, 10, END).items;
+    const stray = (time_ms) => ({ time_ms, bpm_x100: 12000, beat: 1 });
+    // Far too late at the start, in the middle and before the last beat; a bit too late.
+    for (const [at, ms] of [
+        [0, 300_000],
+        [1, 300_000],
+        [8, 300_000],
+        [8, 6000],
+        [8, 4100],
+        [15, 300_000],
+        // Too early.
+        [8, 100],
+        [8, 3400],
+        [1, 2],
+    ]) {
+        const odd = [...GRID.slice(0, at), stray(ms), ...GRID.slice(at)];
+        assert.deepEqual(shiftGrid(odd, 10, END).items, good, `${ms} ms at ${at}`);
+        assert.equal(counts(firstBeatAt(odd, 1490, END).items), '2341234123412341');
+        assert.equal(shiftGrid(shiftGrid(odd, 10, END).items, -10, END).items, odd);
+    }
+});
+
+test('grid: "this beat is 1" leaves out the beats behind the end of the track', () => {
+    // 16 beats up to 7505 ms on a track of 5 s: the server refuses a changed beat there.
+    const end = gridEnd(5, 5.2);
+    const inside = (beats) => beats.every((b) => b.time_ms <= end);
+    const one = firstBeatAt(GRID, 1490, end).items;
+    assert.deepEqual(times(one), times(GRID).slice(0, 11));
+    assert.equal(counts(one), '23412341234');
+    // Over a move and back they stay out, and a move to the left brings them in.
+    const there = shiftGrid(one, 10, end).items;
+    assert.deepEqual(shiftGrid(there, -10, end).items, one);
+    const left = shiftGrid(one, -1000, end).items;
+    assert.equal(left.length, 11);
+    assert.equal(left.at(-1).time_ms, 5005);
+    assert.deepEqual(shiftGrid(left, 1000, end).items, one);
+    // Counted while moved, then back.
+    const moved = firstBeatAt(shiftGrid(GRID, -10, end).items, 1480, end).items;
+    const back = shiftGrid(moved, 10, end).items;
+    assert.ok(inside(back));
+    assert.deepEqual(times(back), times(one));
+    // Nothing to count anew: the grid of Rekordbox stays whole.
+    assert.equal(firstBeatAt(GRID, 5, end).items, GRID);
+    // No beat on the track: nothing to keep.
+    assert.equal(firstBeatAt(GRID.slice(12), 7005, end).items.length, 4);
 });
 
 test('grid: the last beat ends with the track', () => {
