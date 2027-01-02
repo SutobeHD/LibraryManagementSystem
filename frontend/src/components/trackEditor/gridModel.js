@@ -85,23 +85,44 @@ const isSound = (b) =>
 
 const stepOf = (beat) => MS_X100 / beat.bpm_x100;
 
+/** Whether `beats` holds a whole bar in even steps from entry `from` on: no stray beats. */
+function hasBar(beats, from) {
+    let run = 1;
+    for (let i = from + 1; i < beats.length && run < BEATS_PER_BAR; i++) {
+        const step = stepOf(beats[i - 1]);
+        const off = Math.abs(beats[i].time_ms - beats[i - 1].time_ms - step);
+        run = off <= step / 2 ? run + 1 : 1;
+    }
+    return run >= BEATS_PER_BAR;
+}
+
+/** How far `rival` and `b` are from one step before the first of `next` that fits one of them. */
+function offsAtStart(rival, b, next) {
+    const all = next.map((n) => [rival, b].map((x) => Math.abs(n.time_ms - x.time_ms - stepOf(b))));
+    return all.find((offs) => Math.min(...offs) <= stepOf(b) / 2);
+}
+
 /**
  * Rekordbox may store beats the server only takes unchanged: they stay out of an edit. Where
- * the time goes back by one beat, one of the two is a stray: the one further from where the
- * beat before them (or else the one after them) puts it. Going back further is a second grid.
+ * the time goes back, either the new beat or those it goes back behind are strays. A whole
+ * bar among those is a grid, and the new beat starts a second one. Else the beat closer to
+ * where its neighbour puts it stays: the beat before them, or at the start one of the next two.
  */
 function sound(beats) {
     const good = beats.filter(isSound);
     const out = [];
     for (const [i, b] of good.entries()) {
-        const last = out.at(-1);
-        if (last && b.time_ms <= last.time_ms) {
-            const before = out.at(-2);
-            const after = good[i + 1];
-            if (before ? b.time_ms <= before.time_ms : !after) continue;
-            const due = before ? before.time_ms + stepOf(before) : after.time_ms - stepOf(b);
-            if (Math.abs(last.time_ms - due) <= Math.abs(b.time_ms - due)) continue;
-            out.pop();
+        const at = beatBefore(out, b.time_ms - 1) + 1;
+        const rival = out[at];
+        if (rival) {
+            if (hasBar(out, at)) continue;
+            const before = out[at - 1];
+            const offs = before
+                ? [rival, b].map((x) => Math.abs(x.time_ms - before.time_ms - stepOf(before)))
+                : offsAtStart(rival, b, good.slice(i + 1, i + 3));
+            // 1 ms: stored times are rounded.
+            if (!offs || offs[0] <= offs[1] + 1 || offs[1] > stepOf(b) / 2) continue;
+            out.length = at;
         }
         out.push(b);
     }

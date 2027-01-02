@@ -233,6 +233,72 @@ test('grid: one stray beat goes alone, the good ones around it stay', () => {
     }
 });
 
+test('grid: several stray beats together go alone, the good ones around them stay', () => {
+    const good = shiftGrid(GRID, 10, END).items;
+    const stray = (time_ms) => ({ time_ms, bpm_x100: 12000, beat: 1 });
+    // Each list: the strays, and how many good beats stand before each of them.
+    for (const strays of [
+        // Next to each other: in the middle, at the start, before the last beat, three.
+        [
+            [6, 4600],
+            [6, 5300],
+        ],
+        [
+            [0, 200_000],
+            [0, 300_000],
+        ],
+        [
+            [15, 200_000],
+            [15, 300_000],
+        ],
+        [
+            [6, 200_000],
+            [6, 300_000],
+            [6, 400_000],
+        ],
+        // One good beat between them: at the start, in the middle.
+        [
+            [0, 300_000],
+            [1, 400_000],
+        ],
+        [
+            [6, 300_000],
+            [7, 400_000],
+        ],
+        // Too early.
+        [
+            [8, 3100],
+            [8, 3200],
+            [8, 3300],
+        ],
+    ]) {
+        const odd = GRID.flatMap((b, i) => [
+            ...strays.filter(([at]) => at === i).map(([, ms]) => stray(ms)),
+            b,
+        ]);
+        const name = JSON.stringify(strays);
+        assert.equal(odd.length, GRID.length + strays.length);
+        assert.deepEqual(shiftGrid(odd, 10, END).items, good, name);
+        assert.equal(counts(firstBeatAt(odd, 1490, END).items), '2341234123412341', name);
+        assert.equal(shiftGrid(shiftGrid(odd, 10, END).items, -10, END).items, odd);
+    }
+});
+
+test('grid: a beat that goes back far never takes a whole bar with it', () => {
+    // A hole in the grid, then an early beat; a second grid in time with the first.
+    const hole = [...GRID, ...even(120, 20_005, 8)];
+    const early = [...hole.slice(0, 22), { ...GRID[0], time_ms: 8005 }, ...hole.slice(22)];
+    assert.deepEqual(shiftGrid(early, 10, END).items, shiftGrid(hole, 10, END).items);
+    // Less than a bar behind the hole: the early beat fits nowhere.
+    const short = [...GRID, ...even(120, 20_005, 3)];
+    const odd = [...short.slice(0, 18), { ...GRID[0], time_ms: 12_005 }, ...short.slice(18)];
+    assert.deepEqual(shiftGrid(odd, 10, END).items, shiftGrid(short, 10, END).items);
+    // The last beat is rounded up, the one of the second grid is not.
+    const first = [...GRID.slice(0, 15), { ...GRID[15], time_ms: 7506 }];
+    const again = [...first, ...even(120, 5, 16, 3)];
+    assert.deepEqual(shiftGrid(again, 10, END).items, shiftGrid(first, 10, END).items);
+});
+
 test('grid: "this beat is 1" leaves out the beats behind the end of the track', () => {
     // 16 beats up to 7505 ms on a track of 5 s: the server refuses a changed beat there.
     const end = gridEnd(5, 5.2);
