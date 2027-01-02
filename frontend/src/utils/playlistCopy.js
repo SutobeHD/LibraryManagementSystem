@@ -11,9 +11,9 @@ export const PLAYLIST_COPY_TOAST_MS = 12_000;
 /** More names than this would fill the screen; the rest is counted. */
 export const PLAYLIST_COPY_MAX_NAMES = 10;
 /**
- * Pause before each create call. The XML library names a new node after the millisecond it
- * was made in (`pl_<ms>`), and Python's clock on Windows moves in steps of 15.6 ms: calls
- * closer together give two nodes one id, and a folder can become its own parent.
+ * Pause before each create call. It dates from when calls close together could give two nodes
+ * of the XML library one id. That can no longer happen: `_new_id` in `app/database.py` gives
+ * every node an id of its own. The pause is only a leftover and may go.
  */
 export const PLAYLIST_COPY_GAP_MS = 40;
 

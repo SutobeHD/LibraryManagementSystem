@@ -67,6 +67,20 @@ def test_the_slowest_ci_part_is_near_the_average_or_a_single_file(parts) -> None
     assert len(split[slowest]) == 1 or loads[slowest] <= 1.15 * sum(loads) / count, loads
 
 
+def test_every_ci_part_stays_well_below_the_limit_of_the_job(parts) -> None:
+    """15 minutes minus one of setup; a slow runner takes 1.4 times as long as another."""
+    split = parts.split(parts.test_files(), len(ci_parts()))
+    loads = [round(parts.expected(part)) for part in split]
+    assert max(loads) <= 9 * 60, f"split a slow file or add a part to the CI matrix: {loads}"
+
+
+def test_no_test_file_fills_a_ci_part_alone(parts) -> None:
+    """More parts cannot make such a file faster."""
+    share = parts.expected(parts.test_files()) / len(ci_parts())
+    big = {name: s for name, s in parts.SECONDS.items() if s > 0.9 * share}
+    assert not big, f"split these files, a part is {share:.0f} s: {big}"
+
+
 def test_a_part_prints_its_files_and_beside_them_the_expected_time(
     parts, monkeypatch, capsys
 ) -> None:

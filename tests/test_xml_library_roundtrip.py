@@ -11,6 +11,7 @@ import ntpath
 import posixpath
 import time
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -554,6 +555,28 @@ def test_the_id_of_a_deleted_list_is_not_given_out_again(
     made = [db.create_smart_playlist("smart", {}), db.create_folder("F"), db.create_playlist("P")]
 
     assert len({gone, *(node["ID"] for node in made)}) == 4
+
+
+def test_threads_never_get_the_same_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped_clock: None
+) -> None:
+    """Create routes and the two import workers take no lock: the library's methods do."""
+    db = _open(_library(tmp_path, ""))
+
+    def slow_miss(_id: str) -> None:
+        time.sleep(0.005)  # the other threads get their turn between counting and answering
+
+    class SlowTracks(dict):
+        get = staticmethod(slow_miss)
+
+    monkeypatch.setattr(db, "find_playlist", slow_miss)
+    db.tracks = SlowTracks()
+    with ThreadPoolExecutor(4) as pool:
+        lists = list(pool.map(db.create_playlist, [f"P{n}" for n in range(12)]))
+        tracks = list(pool.map(db.add_track, [{"Title": f"T{n}"} for n in range(12)]))
+
+    assert len({node["ID"] for node in lists}) == 12
+    assert len(set(tracks)) == len(db.tracks) == 12
 
 
 def test_new_tracks_of_one_import_are_all_kept(

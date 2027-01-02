@@ -23,50 +23,46 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# Seconds on the GitHub runner of the files that take 5 s or more, from CI run 52585221993
-# (b98030ef, 6837 tests, 1890 s). Method: `gh run view <run> --log` has a timestamp
-# per line; the time from one test line to the next, summed per file. Runners differ: in
-# run 52596237356 test_usb_cues.py took 416 s and test_usb_metadata_sync_modes.py 241 s.
-# test_usb_cues.py was missing here, so its part ran into the 15 minutes of the job.
-# Measured on a PC and scaled by 1.2 (test_usb_identity_everywhere.py: 76 s there, 88 s here):
-# saved_plays, sync_all_scope, offline_source, metadata_sync(_modes), play_history, manager
-# and library_format_swap. Not measured again although it grew: test_usb_same_name.py.
+# Seconds on the GitHub runner of the files that take 5 s or more, from CI run 53219010838
+# (908fdb0d, 7281 tests, 2382 s). Method: the log of each Python job
+# (`gh api repos/<repo>/actions/jobs/<job id>/logs`) has a timestamp per line; the time from
+# one test line to the next, summed per file. Runners differ: the same tests of
+# test_usb_same_name.py took 471 s there and 644 s in run 53212537114 two hours earlier.
+# The USB files are slow because each sync opens exportLibrary.db about six times, and
+# SQLCipher derives its key anew each time (0.3 s). Split such a file before it grows further.
 SECONDS: dict[str, int] = {
-    "tests/test_usb_same_name.py": 385,
-    "tests/test_usb_cues.py": 340,
-    "tests/test_usb_offline_source.py": 217,
-    "tests/test_usb_metadata_sync_modes.py": 209,
-    "tests/test_usb_foreign_backup.py": 208,
-    "tests/test_usb_history.py": 119,
-    "tests/test_usb_saved_plays.py": 118,
-    "tests/test_usb_identity_everywhere.py": 88,
-    "tests/test_usb_sync_all_scope.py": 69,
-    "tests/test_analysis.py": 57,
-    "tests/test_usb_play_history.py": 42,
-    "tests/test_usb_metadata_sync.py": 42,
-    "tests/test_track_vectors.py": 33,
-    "tests/test_usb_artwork_resync.py": 32,
-    "tests/test_library_format_swap.py": 25,
-    "tests/test_release_files.py": 20,
-    "tests/test_anlz_reference_parse.py": 18,
+    "tests/test_usb_metadata_sync_modes.py": 377,
+    "tests/test_usb_offline_source.py": 313,
+    "tests/test_usb_cues.py": 259,
+    "tests/test_usb_same_name.py": 237,
+    "tests/test_usb_same_name_metadata.py": 235,
+    "tests/test_usb_foreign_backup.py": 218,
+    "tests/test_usb_saved_plays.py": 123,
+    "tests/test_usb_history.py": 95,
+    "tests/test_usb_identity_everywhere.py": 77,
+    "tests/test_analysis.py": 75,
+    "tests/test_usb_sync_all_scope.py": 64,
+    "tests/test_usb_play_history.py": 30,
+    "tests/test_anlz_reference_parse.py": 23,
+    "tests/test_track_vectors.py": 21,
+    "tests/test_usb_artwork_resync.py": 20,
     "tests/test_duplicate_scan.py": 17,
-    "tests/test_usb_resync.py": 17,
-    "tests/test_usb_case_folders.py": 14,
-    "tests/test_sc_fuzzy_index.py": 11,
+    "tests/test_usb_resync.py": 16,
+    "tests/test_release_files.py": 15,
+    "tests/test_sc_fuzzy_index.py": 15,
     "tests/test_onelibrary_track_limit.py": 11,
-    "tests/test_library_measure_audio.py": 9,
-    "tests/test_onelibrary_template_refs.py": 9,
+    "tests/test_usb_case_folders.py": 10,
     "tests/test_bpm_regression_grid.py": 9,
+    "tests/test_onelibrary_template_refs.py": 7,
     "tests/test_quality_audit.py": 7,
-    "tests/test_rb_sandbox.py": 7,
     "tests/test_sc_playlist_queue.py": 7,
-    "tests/test_external_track_match.py": 7,
     "tests/test_data_dir.py": 6,
-    "tests/test_master_db_lock_guard.py": 5,
-    "tests/test_smart_list_perf.py": 5,
-    "tests/test_filetype_repair.py": 5,
+    "tests/test_external_track_match.py": 6,
+    "tests/test_usb_metadata_sync.py": 6,
+    "tests/test_analysis_engine_depth.py": 5,
+    "tests/test_download_registry.py": 5,
+    "tests/test_rb_sandbox.py": 5,
     "tests/test_usb_export_fields.py": 5,
-    "tests/test_usb_manager.py": 5,
 }
 _OTHER_SECONDS = 0.3
 _COLLECT_TIMEOUT_S = 600

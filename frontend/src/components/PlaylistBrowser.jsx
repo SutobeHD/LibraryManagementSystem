@@ -629,7 +629,8 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
             toast.success('Track added to playlist!');
             if (selectedPlaylist?.ID === playlistId) handleSelect(selectedPlaylist);
         } catch (err) {
-            toast.error('Failed to add track to playlist.');
+            const reason = err.response?.data?.detail;
+            toast.error(typeof reason === 'string' ? reason : 'Failed to add track to playlist.');
         }
     };
 

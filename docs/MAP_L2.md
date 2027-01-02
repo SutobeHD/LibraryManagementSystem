@@ -3372,6 +3372,10 @@ What a failed GET /api/phrase/batch/status means for the poll loop of usePhraseB
 
 node --test frontend/src/components/phraseBatchPoll.test.js Which failed status request ends the poll of a phrase batch.
 
+### `frontend/src/components/playlistAddTrack.test.js`
+
+What the playlist view says when a track cannot be added: the real `handleAddToPlaylist`, taken out of PlaylistBrowser.jsx as text, so the …
+
 ### `frontend/src/components/shared/contextMenuModel.js`
 
 Pure helpers of the app-wide context-menu system (no React, no DOM globals at import),
@@ -6524,6 +6528,8 @@ scripts/ci_test_parts.py: the CI parts hold every test file exactly once.
 - `test_every_file_in_the_table_exists()`
 - `test_the_ci_matrix_counts_from_one_without_a_gap()`
 - `test_the_slowest_ci_part_is_near_the_average_or_a_single_file()`
+- `test_every_ci_part_stays_well_below_the_limit_of_the_job()` — 15 minutes minus one of setup; a slow runner takes 1.4 times as long as another.
+- `test_no_test_file_fills_a_ci_part_alone()` — More parts cannot make such a file faster.
 - `test_a_part_prints_its_files_and_beside_them_the_expected_time()`
 - `test_a_lost_and_a_doubled_test_are_named()`
 - `test_check_fails_when_a_part_misses_a_file()`
@@ -10720,18 +10726,23 @@ Tracks with the same artist, title and file name are separate files on the stick
 - `test_the_same_source_file_twice_stays_one_file()`
 - `test_a_stick_from_before_the_fix_is_healed()`
 - `test_an_artist_rename_moves_both_files()` — The relocation pass takes each track's own file along, not the other one's.
-- `test_a_metadata_sync_keeps_each_row_on_its_file()`
-- `test_a_metadata_sync_keeps_both_tracks_on_an_old_stick()` — It copies no audio: both go on sharing the file until the next normal sync.
-- `test_a_metadata_sync_leaves_a_new_namesake_out()` — It has no file on the stick and must not play the other one's.
-- `test_a_track_renamed_to_its_namesake_keeps_its_own_file()` — Two artists before, one now: a metadata sync has no way to add the suffix.
-- `test_offline_tracks_on_an_old_stick_keep_the_shared_file()`
-- `test_an_offline_track_never_takes_the_plain_file_of_its_namesake()` — An XML library may come back with the ids swapped.
 - `test_tracks_nobody_shares_a_path_with_keep_it()`
 - `test_a_suffix_never_lands_on_a_third_track()` — A PC file that is itself called `song (2).mp3` keeps its name.
 - `test_the_suffix_survives_the_name_limit()`
 - `test_a_folder_name_cut_at_a_dot()` — Such a track syncs once, stays put, and an artist rename brings its file along.
 - `test_a_stick_with_the_dot_folder_of_an_older_sync()` — Folders used to keep the dot: the file is taken over, not copied again.
 - `test_folders_that_differ_only_in_the_last_dot()` — One folder on the stick, so the two tracks need two file names.
+
+### `tests/test_usb_same_name_metadata.py`
+
+Tracks with the same artist, title and file name: metadata syncs and offline tracks.
+
+- `test_a_metadata_sync_keeps_each_row_on_its_file()`
+- `test_a_metadata_sync_keeps_both_tracks_on_an_old_stick()` — It copies no audio: both go on sharing the file until the next normal sync.
+- `test_a_metadata_sync_leaves_a_new_namesake_out()` — It has no file on the stick and must not play the other one's.
+- `test_a_track_renamed_to_its_namesake_keeps_its_own_file()` — Two artists before, one now: a metadata sync has no way to add the suffix.
+- `test_offline_tracks_on_an_old_stick_keep_the_shared_file()`
+- `test_an_offline_track_never_takes_the_plain_file_of_its_namesake()` — An XML library may come back with the ids swapped.
 
 ### `tests/test_usb_saved_plays.py`
 
@@ -11163,6 +11174,7 @@ Saving an XML library loses nothing (``RekordboxXMLDB.load_xml`` / ``_write_xml`
 - `stopped_clock()` — Everything happens in one step of the clock (15.6 ms on Windows).
 - `test_each_label_list_is_saved_with_its_own_tracks()` — The folder and all lists had one id and one track list; each new list emptied it.
 - `test_the_id_of_a_deleted_list_is_not_given_out_again()` — A page that still shows the deleted list would edit the new one.
+- `test_threads_never_get_the_same_id()` — Create routes and the two import workers take no lock: the library's methods do.
 - `test_new_tracks_of_one_import_are_all_kept()` — They had one id, so each replaced the one before it.
 
 ### `tests/test_xml_library_safe.py`

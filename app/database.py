@@ -1309,6 +1309,8 @@ class RekordboxXMLDB:
         """An id for a new track or playlist node that ``find`` does not know.
 
         The time in ms alone repeats: Windows moves the clock in steps of 15.6 ms.
+        Needs no lock of its own: only ``add_*`` and ``create_*`` methods call it, and
+        ``serialise_mutators`` runs those one at a time.
         """
         self._last_id = max(int(time.time() * 1000), self._last_id + 1)
         while find(f"{prefix}{self._last_id}") is not None:
