@@ -335,6 +335,8 @@
 | `frontend/src/utils/insightsStats.test.js` | 30 rare keys first in track order, the common key last: the grid used to show |
 | `frontend/src/utils/labelPlaylists.js` | Toast for a `POST /api/library/smart-playlists` answer (`app/services.py` `_generate_label_playlists`): one l… |
 | `frontend/src/utils/labelPlaylists.test.js` | Answer shapes of POST /api/library/smart-playlists (app/services.py). |
+| `frontend/src/utils/lastPlaylist.js` | The playlist the Library view shows, so Smart Rename can start with it instead of the whole library. |
+| `frontend/src/utils/lastPlaylist.test.js` | Smart Rename starts with the playlist that was open last, not with the whole library. |
 | `frontend/src/utils/libraryEvents.js` | Window event for library rows a Utilities tool or an import (useAnnounceImports) changed behind other views. |
 | `frontend/src/utils/libraryEvents.test.js` | The Library view and the Artist Hub re-read their lists after Smart Rename / Batch Comment (PR #135 review: r… |
 | `frontend/src/utils/libraryStatus.js` | What the App shows for an answer of GET /api/library/status. |

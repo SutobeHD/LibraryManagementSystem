@@ -14,6 +14,7 @@ import { useToast } from './ToastContext';
 import { confirmModal } from './ConfirmModal';
 import { log } from '../utils/log';
 import { announceLibraryTracksChanged } from '../utils/libraryEvents';
+import { lastPlaylistId, startScope } from '../utils/lastPlaylist';
 import { RENAME_TOKENS, renamePreviewRow } from '../utils/renamePattern';
 import { LIBRARY_TOOL_TIMEOUT_MS, RENAME_PREVIEW_ROWS } from '../config/constants';
 
@@ -54,20 +55,25 @@ const flattenPlaylists = (nodes, depth = 0) =>
           ])
         : [];
 
+/** `loaded` turns true with the answer, also when it is an error. */
 const usePlaylistOptions = () => {
-    const [options, setOptions] = useState([]);
+    const [playlists, setPlaylists] = useState([]);
+    const [loaded, setLoaded] = useState(false);
     useEffect(() => {
         let alive = true;
         api.get('/api/playlists/tree')
             .then((res) => {
-                if (alive) setOptions(flattenPlaylists(res.data));
+                if (alive) setPlaylists(flattenPlaylists(res.data));
             })
-            .catch((err) => log.error('[ToolsView] playlist tree load failed', err));
+            .catch((err) => log.error('[ToolsView] playlist tree load failed', err))
+            .finally(() => {
+                if (alive) setLoaded(true);
+            });
         return () => {
             alive = false;
         };
     }, []);
-    return options;
+    return { playlists, loaded };
 };
 
 const scopeLabel = (scope, playlists) =>
@@ -110,6 +116,7 @@ const ScopeSelect = ({ value, onChange, playlists, disabled }) => (
             onChange={(e) => onChange(e.target.value)}
             disabled={disabled}
         >
+            {value === '' && <option value="">Loading playlists…</option>}
             <option value={LIBRARY_SCOPE}>Whole library</option>
             {playlists.map((pl) => (
                 <option key={pl.id} value={pl.id}>
@@ -135,8 +142,12 @@ const NameRow = ({ from, to, tone }) => (
 
 const SmartRename = () => {
     const toast = useToast();
-    const playlists = usePlaylistOptions();
-    const [scope, setScope] = useState(LIBRARY_SCOPE);
+    const { playlists, loaded } = usePlaylistOptions();
+    // Starts with the playlist open in the Library view, so that a careless click does not
+    // rename the whole library. '' until the playlist list is there.
+    const [lastId] = useState(lastPlaylistId);
+    const [chosen, setChosen] = useState(null);
+    const scope = startScope({ chosen, lastId, playlists, loaded, wholeLibrary: LIBRARY_SCOPE });
     const [pattern, setPattern] = useState(() => {
         try {
             return localStorage.getItem(RENAME_PATTERN_LS_KEY) || DEFAULT_RENAME_PATTERN;
@@ -164,6 +175,7 @@ const SmartRename = () => {
         let alive = true;
         setTracksLoading(true);
         setTracks([]);
+        if (!scope) return undefined;
         const req =
             scope === LIBRARY_SCOPE
                 ? fetchLibraryTracks()
@@ -272,7 +284,7 @@ const SmartRename = () => {
                 <ScopeSelect
                     value={scope}
                     onChange={(next) => {
-                        setScope(next);
+                        setChosen(next);
                         setResult(null);
                     }}
                     playlists={playlists}
@@ -390,7 +402,7 @@ const describeCommentEdit = (action, find, text) => {
 
 const BatchComment = () => {
     const toast = useToast();
-    const playlists = usePlaylistOptions();
+    const { playlists } = usePlaylistOptions();
     const [scope, setScope] = useState(LIBRARY_SCOPE);
     const [action, setAction] = useState('remove');
     const [find, setFind] = useState('');
