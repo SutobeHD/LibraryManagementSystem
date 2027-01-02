@@ -504,3 +504,15 @@ def test_tracks_that_share_an_id_are_all_kept(
     _saved(db)
     _open(path)
     assert len(notices) == 1, "the saved file has no doubled id"
+
+
+def test_a_moved_playlist_keeps_its_place_after_save_and_load(tmp_path: Path) -> None:
+    names = ("A", "B", "C", "D")
+    path = _library(
+        tmp_path, "", "".join(_element("NODE", {"Name": n, "Type": "1"}) for n in names)
+    )
+    db = _open(path)
+    assert db.move_playlist(_pid(db, "D"), "ROOT", target_id=_pid(db, "A"), position="after")
+    assert [n["Name"] for n in db.get_playlist_tree()] == ["A", "D", "B", "C"]
+    _saved(db)
+    assert [n["Name"] for n in _open(path).get_playlist_tree()] == ["A", "D", "B", "C"]

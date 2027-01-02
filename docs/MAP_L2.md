@@ -558,7 +558,7 @@ The app's own per-user data folder, in one place.
 - `  RekordboxXMLDB.reorder_playlist_track()` — Move track tid within playlist pid to position new_index (0-based).
 - `  RekordboxXMLDB.rename_playlist()` — Rename playlist/folder by id.
 - `  RekordboxXMLDB.move_playlist()` — Move playlist node.
-- `  RekordboxXMLDB.delete_playlist()` — Delete playlist + all child playlists/folders recursively.
+- `  RekordboxXMLDB.delete_playlist()` — Delete a playlist / folder with everything the tree shows below it.
 - `  RekordboxXMLDB.create_folder()` — Convenience wrapper: create_playlist(is_folder=True).
 - `  RekordboxXMLDB.create_smart_playlist()` — Smart playlist (Type=4).
 - `  RekordboxXMLDB.update_smart_playlist()`
@@ -1059,7 +1059,7 @@ The only place in ``app/`` that imports librosa: call ``load_librosa()``.
 - `  LiveRekordboxDB.get_unanalyzed_track_ids()` — Returns list of track IDs that have BPM=0 or no beatgrid.
 - `  LiveRekordboxDB.rename_playlist()`
 - `  LiveRekordboxDB.move_playlist()` — Move a playlist / folder into a parent, optionally right before/after a sibling.
-- `  LiveRekordboxDB.delete_playlist()`
+- `  LiveRekordboxDB.delete_playlist()` — Delete a playlist / folder with everything the tree shows below it.
 - `  LiveRekordboxDB.create_playlist()`
 - `  LiveRekordboxDB.add_track_to_playlist()`
 - `  LiveRekordboxDB.remove_track_from_playlist()`
@@ -1531,6 +1531,19 @@ playcount_sync.py — USB Play-Count Sync Engine
 - `diff_playcounts()` — Three-way diff between PC play counts, USB play counts, and last-sync snapshot.
 - `resolve_playcounts()` — Commit resolved play counts to both the PC Rekordbox DB and the USB XML.
 - `read_usb_xml_playcounts()` — Parse a Rekordbox-format XML file on the USB drive and return play-count data.
+
+### `app/playlist_tree.py`
+
+Shape rules of the playlist tree, shared by the live and the XML backend.
+
+- `is_root()` — True for the library root ("ROOT", rbox's "root", or no parent at all).
+- `is_folder()` — True when ``node`` may hold other nodes.
+- `build_tree()` — Nest the flat list under ``Children``: ``(root nodes, stray nodes)``.
+- `shown_parent()` — The parent id ``node`` is shown under: ``ROOT`` for a stray, else its ParentID.
+- `descendants()` — ``pid`` and every node shown below it, so a ring is cut where the tree cuts it.
+- `hanging_on()` — Nodes not in ``doomed`` whose stored parent is: shown elsewhere, lost by a cascade.
+- `place()` — Number ``siblings`` (without ``node``) from 0 with ``node`` at ``index``, None = last.
+- `move_refusal()` — Why ``pid`` cannot be moved into ``parent_id``, None when it can.
 
 ### `app/popularity_engine.py`
 
@@ -3978,6 +3991,17 @@ Mini-player decisions without the DOM (components/Player.jsx).
 ### `frontend/src/utils/playerState.test.js`
 
 playerState: which play / pause events of the <audio> element set the button, and what the mini-player takes up again after the editor or t…
+
+### `frontend/src/utils/playlistTree.js`
+
+Rules for dragging in the playlist tree.
+
+- `findParentId()` — export const isInSubtree = (tree, ancestorId, id) => { const top = findNode(tree, ancestorId); retu…
+- `canDrop()` — export const dropPosition = (target, position) => position === 'inside' && target.Type !== '0' ?
+
+### `frontend/src/utils/playlistTree.test.js`
+
+Which drops the playlist tree accepts, and when an answer counts as done.
 
 ### `frontend/src/utils/pollUntil.js`
 
@@ -8323,6 +8347,28 @@ Track-list routes answer light rows by default (app/main.py ``_track_list_respon
 - `test_metadata_track_lists_are_light_by_default()`
 - `test_artist_local_tracks_are_light_by_default()`
 
+### `tests/test_playlist_tree_guard.py`
+
+Moving a node in the playlist tree must never make it disappear.
+
+- `test_healthy_tree_is_nested_and_sorted()`
+- `test_ring_is_shown_once_at_top_level_whatever_the_list_order()`
+- `test_folder_that_is_its_own_parent_and_missing_parent()`
+- `test_node_below_a_playlist_is_shown_at_top_level()`
+- `test_deep_tree_and_long_ring_do_not_recurse()`
+- `backend()`
+- `test_bad_move_is_refused_and_writes_nothing()`
+- `test_bad_move_by_parent_id_alone_is_refused()`
+- `test_good_move_still_works()`
+- `test_broken_library_shows_every_node_once_and_can_be_repaired()`
+- `test_drop_next_to_a_stray_goes_to_the_level_it_is_shown_on()`
+- `test_deleting_a_folder_clears_everything_below_it()`
+- `test_deleting_in_a_ring_takes_only_what_is_shown_below()`
+- `test_deleting_the_top_of_a_ring_ends()`
+- `test_live_move_sees_a_playlist_deleted_outside_the_cache()`
+- `test_live_tracks_of_a_folder_in_a_ring_return()`
+- `test_live_generic_root_is_still_unwrapped_next_to_strays()`
+
 ### `tests/test_popularity_engine.py`
 
 PopularityStore tests (underground-mainstream-classifier T1-T3).
@@ -10852,6 +10898,7 @@ Saving an XML library loses nothing (``RekordboxXMLDB.load_xml`` / ``_write_xml`
 - `test_a_playlist_that_names_its_tracks_by_path_is_filled()`
 - `test_repeated_entries_stay_and_edits_take_one()`
 - `test_tracks_that_share_an_id_are_all_kept()`
+- `test_a_moved_playlist_keeps_its_place_after_save_and_load()`
 
 ### `tests/test_xml_library_safe.py`
 

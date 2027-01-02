@@ -19,6 +19,7 @@ try:
 except ImportError:
     rbox = None
 
+from . import playlist_tree
 from .anlz_safe import SafeAnlzParser
 from .smart_list_rules import SmartListError, TrackTest, track_test
 from .smart_list_rules import parse as parse_smart_list
@@ -888,25 +889,17 @@ class LiveRekordboxDB:
         if not self.playlists:
             return []
 
-        # 1. Map all nodes
-        node_map = {r["ID"]: {**r, "Children": []} for r in self.playlists}
-        tree = []
+        # Nodes no root reaches (a folder inside itself, a missing parent) go to the top
+        # level: hidden, they could not be dragged back out.
+        tree, strays = playlist_tree.build_tree(self.playlists)
+        if strays:
+            logger.warning(
+                "op=get_playlist_tree stray_nodes=%d ids=%s",
+                len(strays),
+                [s["ID"] for s in strays],
+            )
 
-        # 2. Build Tree
-        for r in self.playlists:
-            pid = r["ParentID"]
-            if pid in node_map:
-                node_map[pid]["Children"].append(node_map[r["ID"]])
-            elif str(pid).upper() == "ROOT":
-                tree.append(node_map[r["ID"]])
-
-        # 3. Sort nodes by Seq
-        for node in node_map.values():
-            if node["Children"]:
-                node["Children"].sort(key=lambda x: x.get("Seq", 0))
-        tree.sort(key=lambda x: x.get("Seq", 0))
-
-        # 4. Log initial tree state
+        # Log initial tree state
         logger.info(f"Tree built. Root nodes: {len(tree)}")
         if len(tree) == 1:
             root = tree[0]
@@ -919,9 +912,9 @@ class LiveRekordboxDB:
             if (root.get("Name") or "").lower() in ["root", "library", "collection", "playlists"]:
                 if root["Children"]:
                     logger.info(f"Hoisting children of generic root: {root['Name']}")
-                    return root["Children"]
+                    return root["Children"] + strays
 
-        return tree
+        return tree + strays
 
     def get_playlist_tracks(self, pid: str) -> list[dict[str, Any]]:
         try:
@@ -944,13 +937,18 @@ class LiveRekordboxDB:
                     f"Recursively fetching tracks for folder: {node['Name'] if node else pid}"
                 )
 
-                # 1. Collect all node IDs in the tree (including self)
+                # 1. Collect all node IDs in the tree (including self). A folder that
+                # sits inside itself must not be walked twice: that loop never ended.
                 all_node_ids = [str(pid)]
+                seen = {str(pid)}
                 queue = [str(pid)]
                 while queue:
                     current_pid = queue.pop(0)
                     for child in parent_to_children.get(current_pid, []):
                         child_id = str(child["ID"])
+                        if child_id in seen:
+                            continue
+                        seen.add(child_id)
                         all_node_ids.append(child_id)
                         # If it has children, explore it too
                         if child_id in parent_to_children:
@@ -1718,24 +1716,35 @@ class LiveRekordboxDB:
         to the end of ``new_parent_id``. ROOT is passed to rbox as "root": its
         ``parent_id=None`` means "keep the current parent", which is why moving back to
         ROOT never worked.
+
+        Refused (False, nothing written): a parent that is no folder, and a folder into
+        itself or its own subfolder. rbox writes that ring without an error, and the
+        folder with everything in it was gone from the tree. A ``pid`` that is gone is
+        refused too: rbox panics on it, which ends the whole backend process.
         """
         pid = str(pid)
         try:
+            # The checks below must see what master.db holds now, not an old cache.
+            self._refresh_playlist_nodes()
             target = None
             if position == "inside" and target_id:
                 parent = str(target_id)
             elif target_id and position in ("before", "after"):
                 target = next((p for p in self.playlists if p["ID"] == str(target_id)), None)
-                parent = str(target["ParentID"]) if target else str(new_parent_id or "ROOT")
+                parent = (
+                    playlist_tree.shown_parent(self.playlists, target)
+                    if target
+                    else str(new_parent_id or "ROOT")
+                )
             else:
                 parent = str(new_parent_id or "ROOT")
             parent_arg = "root" if parent.upper() == "ROOT" else parent
-            if parent_arg == pid:
-                raise ValueError("a playlist cannot be moved into itself")
+            refusal = playlist_tree.move_refusal(self.playlists, pid, parent)
+            if refusal:
+                raise ValueError(refusal)
 
-            current = next((p for p in self.playlists if p["ID"] == pid), None)
-            current_parent = str(current["ParentID"]) if current else None
-            if current_parent is None or current_parent.upper() != parent.upper():
+            current = next(p for p in self.playlists if p["ID"] == pid)
+            if str(current["ParentID"]).upper() != parent.upper():
                 # seq=None appends: an explicit seq is checked against the OLD parent's
                 # count, so it fails for an empty folder ("Invalid sequence number: 0").
                 self.db.move_playlist(pid, seq=None, parent_id=parent_arg)
@@ -1765,10 +1774,21 @@ class LiveRekordboxDB:
             return False
 
     def delete_playlist(self, pid):
+        """Delete a playlist / folder with everything the tree shows below it."""
         try:
+            before = {p["ID"] for p in self.playlists}
+            # rbox's cascade follows the stored parents. In a ring it would come round to
+            # the folder shown above ``pid``, so that one moves to the top level first.
+            doomed = playlist_tree.descendants(self.playlists, str(pid))
+            for kept in playlist_tree.hanging_on(self.playlists, doomed):
+                logger.warning("op=delete_playlist pid=%s moved_to_root=%s", pid, kept)
+                self.db.move_playlist(kept, seq=None, parent_id="root")
             self.db.delete_playlist(str(pid))
-            # Update cache
-            self.playlists = [p for p in self.playlists if p["ID"] != str(pid)]
+            # rbox deletes everything below a folder too; drop those rows here as well,
+            # or name lookups keep finding ids that no longer exist.
+            self._refresh_playlist_nodes()
+            for gone in before - {p["ID"] for p in self.playlists}:
+                self.playlists_tracks.pop(gone, None)
             return True
         except Exception as e:
             logger.error(f"Failed to delete playlist {pid}: {e}")

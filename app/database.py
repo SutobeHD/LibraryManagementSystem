@@ -19,6 +19,7 @@ from types import MappingProxyType
 from typing import Any
 from urllib.parse import quote, unquote
 
+from . import playlist_tree
 from .library_files import (
     FileState,
     LibraryFileExists,
@@ -1088,18 +1089,8 @@ class RekordboxXMLDB:
         """Build hierarchical tree (same shape as LiveRekordboxDB.get_playlist_tree)."""
         if not self.playlists:
             return []
-        node_map = {r["ID"]: {**r, "Children": []} for r in self.playlists}
-        tree = []
-        for r in self.playlists:
-            pid = r.get("ParentID")
-            if pid in node_map:
-                node_map[pid]["Children"].append(node_map[r["ID"]])
-            elif str(pid).upper() == "ROOT":
-                tree.append(node_map[r["ID"]])
-        for node in node_map.values():
-            node["Children"].sort(key=lambda x: x.get("Seq", 0))
-        tree.sort(key=lambda x: x.get("Seq", 0))
-        return tree
+        tree, strays = playlist_tree.build_tree(self.playlists)
+        return tree + strays
 
     def remove_track_from_playlist(self, pid, tid):
         """Remove track tid from playlist pid (does not delete from collection).
@@ -1147,8 +1138,10 @@ class RekordboxXMLDB:
 
     def move_playlist(self, pid, new_parent_id, target_id=None, position=None):
         """Move playlist node. position can be:
-        - int (XML-native order)
+        - int (index among the new siblings)
         - "inside"/"before"/"after" with target_id (Live-DB style)
+        A new parent without a place in it means its end, like live mode.
+        Returns False for a parent that is no folder or lies below the node itself.
         """
         node = self.find_playlist(pid)
         if not node:
@@ -1159,46 +1152,40 @@ class RekordboxXMLDB:
         elif position in ("before", "after") and target_id:
             sibling = self.find_playlist(target_id)
             if sibling:
-                new_parent_id = sibling.get("ParentID") or "ROOT"
-        # Cycle protection
-        target = (
-            self.find_playlist(new_parent_id) if new_parent_id and new_parent_id != "ROOT" else None
+                new_parent_id = playlist_tree.shown_parent(self.playlists, sibling)
+        refusal = playlist_tree.move_refusal(self.playlists, str(pid), new_parent_id)
+        if refusal:
+            logger.warning("op=move_playlist pid=%s refused: %s", pid, refusal)
+            return False
+        parent = "ROOT" if playlist_tree.is_root(new_parent_id) else str(new_parent_id)
+        moved = str(node.get("ParentID") or "ROOT") != parent
+        node["ParentID"] = parent
+        siblings = sorted(
+            (p for p in self.playlists if p is not node and p.get("ParentID") == parent),
+            key=lambda p: p.get("Seq") or 0,
         )
-        if target:
-            cur = target
-            while cur:
-                if str(cur.get("ID")) == str(pid):
-                    logger.warning("move_playlist: cycle detected")
-                    return False
-                pp = cur.get("ParentID")
-                cur = self.find_playlist(pp) if pp and pp != "ROOT" else None
-        node["ParentID"] = str(new_parent_id) if new_parent_id else "ROOT"
+        index = None
         if isinstance(position, int):
-            self.playlists.remove(node)
-            siblings = [p for p in self.playlists if p.get("ParentID") == node["ParentID"]]
-            if 0 <= position < len(siblings):
-                insert_at = self.playlists.index(siblings[position])
-            else:
-                insert_at = len(self.playlists)
-            self.playlists.insert(insert_at, node)
+            index = position if 0 <= position < len(siblings) else len(siblings)
+        elif position in ("before", "after"):
+            ids = [str(p["ID"]) for p in siblings]
+            if str(target_id) in ids:
+                index = ids.index(str(target_id)) + (position == "after")
+        if moved or index is not None:
+            playlist_tree.place(siblings, node, index)
         self._mark_dirty()
         return True
 
     def delete_playlist(self, pid):
-        """Delete playlist + all child playlists/folders recursively."""
+        """Delete a playlist / folder with everything the tree shows below it."""
         pid = str(pid)
         node = self.find_playlist(pid)
         if not node:
             return False
 
-        def _collect_descendants(parent_id):
-            result = [parent_id]
-            for p in self.playlists:
-                if p.get("ParentID") == parent_id:
-                    result.extend(_collect_descendants(str(p.get("ID"))))
-            return result
-
-        to_delete = set(_collect_descendants(pid))
+        to_delete = playlist_tree.descendants(self.playlists, pid)
+        for kept in playlist_tree.hanging_on(self.playlists, to_delete):
+            self.find_playlist(kept)["ParentID"] = "ROOT"
         self.playlists = [p for p in self.playlists if str(p.get("ID")) not in to_delete]
         for did in to_delete:
             self.playlists_tracks.pop(did, None)
