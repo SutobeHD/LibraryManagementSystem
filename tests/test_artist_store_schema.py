@@ -46,7 +46,7 @@ def store(tmp_path, monkeypatch):
     """Point the module at a throwaway DB and reset its per-thread/process state."""
     db_file = tmp_path / "artists.db"
     monkeypatch.setattr(schema, "_db_path", lambda: db_file)
-    monkeypatch.setattr(schema, "_initialised", False)
+    monkeypatch.setattr(schema, "_ready", set())
     _close_thread_conn()
     schema.init_db()
     yield schema
@@ -393,6 +393,7 @@ class TestWriteLocking:
             pytest.param(lambda s, cid: s.get_collection(cid), id="get_collection"),
             pytest.param(lambda s, cid: s.list_collections(), id="list_collections"),
             pytest.param(lambda s, cid: s.list_aliases(cid), id="list_aliases"),
+            pytest.param(lambda s, cid: s.aliases_by_collection(), id="aliases_by_collection"),
             pytest.param(lambda s, cid: s.resolve_alias("Boys Noize"), id="resolve_alias"),
             pytest.param(lambda s, cid: s.list_favourites(), id="list_favourites"),
             pytest.param(lambda s, cid: s.is_favourite(cid), id="is_favourite"),
@@ -476,7 +477,7 @@ def test_parallel_first_requests_open_a_new_store(tmp_path, monkeypatch) -> None
     for round_no in range(15):
         db_file = tmp_path / f"artists_{round_no}.db"
         monkeypatch.setattr(schema, "_db_path", lambda path=db_file: path)
-        monkeypatch.setattr(schema, "_initialised", False)
+        monkeypatch.setattr(schema, "_ready", set())
         start = threading.Barrier(4)
         threads = [threading.Thread(target=first_read, args=(start,)) for _ in range(4)]
         for thread in threads:
@@ -484,3 +485,23 @@ def test_parallel_first_requests_open_a_new_store(tmp_path, monkeypatch) -> None
         for thread in threads:
             thread.join()
     assert errors == []
+
+
+def test_a_surviving_thread_gets_the_tables_of_each_new_file(tmp_path, monkeypatch) -> None:
+    """The data folder changes while the process, and its thread, go on."""
+    monkeypatch.setattr(schema, "_ready", set())
+    _close_thread_conn()
+    try:
+        for name in ("one", "two"):
+            monkeypatch.setattr(schema, "_db_path", lambda n=name: tmp_path / f"{n}.db")
+            assert schema.list_collections() == []
+            schema.create_collection(f"Artist {name}")
+            assert [c["canonical_name"] for c in schema.list_collections()] == [f"Artist {name}"]
+        monkeypatch.setattr(schema, "_db_path", lambda: tmp_path / "one.db")
+        assert [c["canonical_name"] for c in schema.list_collections()] == ["Artist one"]
+        for leftover in tmp_path.glob("two.db*"):
+            leftover.unlink()
+        monkeypatch.setattr(schema, "_db_path", lambda: tmp_path / "two.db")
+        assert schema.list_collections() == []  # migrated before, but the file is a new one
+    finally:
+        _close_thread_conn()

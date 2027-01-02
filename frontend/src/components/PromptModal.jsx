@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import ReactDOM from 'react-dom';
 import { X, Check } from 'lucide-react';
+import { useDialogFocus } from '../utils/dialogFocus';
 
 // Module-level subscriber registry so a single mounted <PromptModalRoot />
 // instance fields every promptModal() call from anywhere in the app.
 let pushRequest = null;
 const pendingQueue = [];
+let nextSeq = 0;
 
 /**
  * Promise-based replacement for window.prompt().
@@ -29,6 +31,7 @@ export function promptModal(opts = {}) {
             placeholder: opts.placeholder || '',
             confirmLabel: opts.confirmLabel || 'OK',
             cancelLabel: opts.cancelLabel || 'Cancel',
+            seq: ++nextSeq,
             resolve,
         };
         if (pushRequest) {
@@ -42,6 +45,7 @@ export function promptModal(opts = {}) {
 const PromptDialog = ({ request, onDone }) => {
     const [value, setValue] = useState(String(request.defaultValue ?? ''));
     const inputRef = useRef(null);
+    const dialogRef = useRef(null);
 
     const handleConfirm = useCallback(() => {
         request.resolve(value);
@@ -52,6 +56,8 @@ const PromptDialog = ({ request, onDone }) => {
         request.resolve(null);
         onDone();
     }, [request, onDone]);
+
+    useDialogFocus(dialogRef, { onConfirm: handleConfirm, onCancel: handleCancel });
 
     useEffect(() => {
         // Autofocus + select the existing text so users can immediately type.
@@ -72,7 +78,13 @@ const PromptDialog = ({ request, onDone }) => {
                 if (e.target === e.currentTarget) handleCancel();
             }}
         >
-            <div className="bg-mx-shell border border-white/10 rounded-xl p-6 w-[28rem] max-w-[90vw] shadow-2xl scale-100 animate-in fade-in zoom-in duration-200">
+            <div
+                ref={dialogRef}
+                role="dialog"
+                aria-modal="true"
+                aria-label={request.title}
+                className="bg-mx-shell border border-white/10 rounded-xl p-6 w-[28rem] max-w-[90vw] shadow-2xl scale-100 animate-in fade-in zoom-in duration-200"
+            >
                 <div className="flex justify-between items-center mb-4">
                     <h3 className="text-lg font-bold text-white">{request.title}</h3>
                     <button
@@ -92,15 +104,6 @@ const PromptDialog = ({ request, onDone }) => {
                     ref={inputRef}
                     value={value}
                     onChange={(e) => setValue(e.target.value)}
-                    onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleConfirm();
-                        } else if (e.key === 'Escape') {
-                            e.preventDefault();
-                            handleCancel();
-                        }
-                    }}
                     placeholder={request.placeholder}
                     className="input-glass w-full mb-6 font-medium text-base"
                 />
@@ -136,7 +139,9 @@ export const PromptModalRoot = () => {
         if (pendingQueue.length) {
             setQueue((q) => [...q, ...pendingQueue.splice(0)]);
         }
-        return () => { pushRequest = null; };
+        return () => {
+            pushRequest = null;
+        };
     }, []);
 
     if (queue.length === 0) return null;
@@ -145,7 +150,7 @@ export const PromptModalRoot = () => {
     const handleDone = () => setQueue((q) => q.slice(1));
 
     return ReactDOM.createPortal(
-        <PromptDialog request={current} onDone={handleDone} />,
+        <PromptDialog key={current.seq} request={current} onDone={handleDone} />,
         document.body
     );
 };

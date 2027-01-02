@@ -204,7 +204,7 @@ def _sidecars(tmp_path_factory):
     mp = pytest.MonkeyPatch()
     tmp = tmp_path_factory.mktemp("artist_merge_routes")
     mp.setattr(artist_schema, "_db_path", lambda: tmp / "artists.db")
-    mp.setattr(artist_schema, "_initialised", False)
+    mp.setattr(artist_schema, "_ready", set())
     mp.setattr(fixer_log, "_db_path", lambda: tmp / "metadata_fixer_log.db")
     _close_conn(artist_schema)
     _close_conn(fixer_log)
