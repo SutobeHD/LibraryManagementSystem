@@ -18,8 +18,8 @@ Marker convention in the route tables below:
 ### Library Endpoints
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/library/tracks` | All tracks with full metadata (XML or live DB depending on mode; `hide_streaming` applied). Query `light: bool = false` — `true` drops `beatGrid`, `Cues`, `positionMarks`, `phrases` from each item (copies via `_light_track`, never mutates the cached dicts USB export / `save_xml` read). Plain array either way, no pagination. Every frontend list view requests light via `fetchLibraryTracks()` (`api/api.js`) |
-| GET | `/api/playlist/{pid}/tracks` | Tracks in a specific playlist (+ `id`, `ArtistName`, `filename`). Light by default: `light: bool = true` drops `beatGrid`, `Cues`, `positionMarks`, `phrases` (`_light_track`); `light=false` = full rows. Encoded in the threadpool. Same default for smart evaluate, artist/label/album tracks and artist local-tracks (`_track_list_response`) |
+| GET | `/api/library/tracks` | All tracks with full metadata (XML or live DB depending on mode; `hide_streaming` applied). Query `light: bool = false` — `true` drops `beatGrid`, `Cues`, `positionMarks`, `phrases` from each item (copies via `_light_track`, never mutates the cached dicts USB export / `save_xml` read). Plain array either way, no pagination. Every frontend list view requests light via `fetchLibraryTracks()` (`api/api.js`). A failed read = 500 with the reason; `[]` only without an open library or during a load (`_failed_list`) |
+| GET | `/api/playlist/{pid}/tracks` | Tracks in a specific playlist (+ `id`, `ArtistName`, `filename`). Light by default: `light: bool = true` drops `beatGrid`, `Cues`, `positionMarks`, `phrases` (`_light_track`); `light=false` = full rows. Encoded in the threadpool. Unknown id = 404, failed read = 500 with the reason (`db.read_playlist_tracks`); without an open library or during a load `[]`. Same light default for smart evaluate, artist/label/album tracks and artist local-tracks (`_track_list_response`) |
 | GET | `/api/track/{tid}` | Single track full detail |
 | GET | `/api/track/{tid}/cues` | Hot cues + memory cues for a track |
 | GET | `/api/track/{tid}/beatgrid` | Beatgrid data for a track |
@@ -317,7 +317,8 @@ XML-based library (default mode). In-memory dict cache for fast lookups. Also co
 | `load_xml(path)` | None | Parse XML into memory cache |
 | `get_tracks(filters?)` | `[Track]` | All tracks, optionally filtered |
 | `get_playlists()` | `[Playlist]` | All playlists with track ID lists |
-| `get_playlist_tracks(pid)` | `[Track]` | Tracks in a specific playlist |
+| `get_playlist_tracks(pid)` | `[Track]` | Tracks in a specific playlist; `[]` for an unknown id |
+| `read_playlist_tracks(pid)` | `[Track]` | The same rows, but an unknown id raises `PlaylistNotFound` and an error goes through. Also on `LiveRekordboxDB` (its `get_playlist_tracks` turns every error into `[]`) and the `RekordboxDB` facade. For callers that must not take a failed read for an empty list |
 | `get_track_details(tid)` | `Track` | Single track by ID |
 | `get_all_labels()` / `get_all_albums()` | `[str]` | Label/album lists for filtering |
 | `get_tracks_by_artist/label/album(id)` | `[Track]` | Filter tracks by grouping |

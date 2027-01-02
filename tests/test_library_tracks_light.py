@@ -11,8 +11,7 @@ Cues, positionMarks, phrases. The contracts:
 * ``hide_streaming`` still applies, light or not;
 * the beatgrid loader thread inserts ``beatGrid`` into the cached dicts while
   the boot-time list fetches run. The projection must survive that — a
-  comprehension over ``t.items()`` raises, and the route's ``except`` turns
-  that into an empty library.
+  comprehension over ``t.items()`` raises, and the route answers 500.
 
 The library is a real ``RekordboxDB`` facade in XML mode with hand-filled
 tracks; nothing reads a master.db.
@@ -256,10 +255,9 @@ def test_encoding_matches_starlette_json_response(facade: RekordboxDB) -> None:
     assert _get().content == expected
 
 
-def test_a_nan_value_is_an_empty_list_not_invalid_json(facade: RekordboxDB) -> None:
-    # Same contract as before: JSONResponse refused NaN (allow_nan=False) and the
-    # route's except answered []. Never ship "NaN" the browser cannot parse.
+def test_a_nan_value_is_an_error_not_invalid_json(facade: RekordboxDB) -> None:
+    # Never ship "NaN" the browser cannot parse, and no empty library in its place.
     facade.xml_db.tracks["1"]["BPM"] = float("nan")
     r = _get()
-    assert r.status_code == 200
-    assert r.json() == []
+    assert r.status_code == 500
+    assert r.json()["detail"].startswith("The library could not be read: ")

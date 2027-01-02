@@ -122,6 +122,7 @@ from .database import (
     _STREAMING_PREFIXES,
     LibraryNotOpen,
     PlaylistEntryChanged,
+    PlaylistNotFound,
     db,
     db_lock,
     place_drop_mark,
@@ -1407,6 +1408,22 @@ def _track_list_response(tracks: list[dict[str, Any]], light: bool) -> Response:
     return Response(content=_encode_track_list(rows), media_type="application/json")
 
 
+def _failed_list(what: str, error: Exception, loading: bool) -> Response:
+    """Answer of a track list route whose read raised ``error``.
+
+    ``[]`` while no library is open or one is being loaded (``loading``: it was when the
+    read began), the data is not complete then. Else 404 / 500: an empty list would look
+    like a list without tracks.
+    """
+    if not db.loaded or loading or db.loading:
+        return Response(content=b"[]", media_type="application/json")
+    if isinstance(error, PlaylistNotFound):
+        raise HTTPException(404, "This playlist is not in the library.") from error
+    raise HTTPException(
+        500, f"The {what} could not be read: {safe_error_message(error)}"
+    ) from error
+
+
 @app.get("/api/library/tracks")
 def get_library_tracks(light: bool = False) -> Response:
     """Every track of the loaded library (hide_streaming applied).
@@ -1416,7 +1433,10 @@ def get_library_tracks(light: bool = False) -> Response:
     Returns a ready ``Response`` encoded here, in the threadpool. For a returned list
     FastAPI runs ``jsonable_encoder`` and ``json.dumps`` on the event loop; for the full
     list that froze every other request (health, task polls) for ~18 s.
+
+    A failed read answers 500; ``[]`` only without an open library or during a load.
     """
+    loading = db.loading
     try:
         tracks = db.get_all_tracks()
         logger.info(f"Returning {len(tracks)} tracks for library view")
@@ -1424,7 +1444,7 @@ def get_library_tracks(light: bool = False) -> Response:
         return Response(content=_encode_track_list(payload), media_type="application/json")
     except Exception as e:
         logger.error(f"Failed to fetch library tracks: {e}")
-        return Response(content=b"[]", media_type="application/json")
+        return _failed_list("library", e, loading)
 
 
 def _health_list_response(tracks: list[dict[str, Any]]) -> Response:
@@ -5494,10 +5514,15 @@ async def get_artwork(path: str):
 
 @app.get("/api/playlist/{pid}/tracks")
 def get_ptracks(pid: str, light: bool = True) -> Response:
-    """Playlist rows, light unless ``light=false``, encoded off the event loop."""
+    """Playlist rows, light unless ``light=false``, encoded off the event loop.
+
+    An unknown id answers 404, a failed read 500; ``[]`` instead of both without an open
+    library or during a load.
+    """
+    loading = db.loading
     try:
         tracks = []
-        raw_tracks = db.get_playlist_tracks(pid)
+        raw_tracks = db.read_playlist_tracks(pid)
         logger.info(f"Fetching tracks for playlist {pid}. Found: {len(raw_tracks)}")
         for t in raw_tracks:
             d = _light_track(t) if light else dict(t)
@@ -5512,7 +5537,7 @@ def get_ptracks(pid: str, light: bool = True) -> Response:
         return Response(content=_encode_track_list(tracks), media_type="application/json")
     except Exception as e:
         logger.error(f"Failed to fetch tracks for playlist {pid}: {e}")
-        return Response(content=b"[]", media_type="application/json")
+        return _failed_list("playlist", e, loading)
 
 
 @app.get("/api/projects")
