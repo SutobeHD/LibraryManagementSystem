@@ -313,7 +313,9 @@ class RekordboxBridge:
             raise ValueError("Invalid Rekordbox XML: No COLLECTION found.")
         backend = db.mode
         writable = db.writable_track_fields()
-        by_path = {_path_key(t.get("path")): tid for tid, t in db.tracks.items() if t.get("path")}
+        by_path = {
+            _path_key(t.get("path")): tid for tid, t in list(db.tracks.items()) if t.get("path")
+        }
         results: dict[str, Any] = {
             "added": 0,
             "updated": 0,

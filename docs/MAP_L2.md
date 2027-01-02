@@ -7292,6 +7292,29 @@ Import dedup — ``/api/library/import-paths``, ``/api/library/scan-folder`` and
 - `test_track_id_for_path_keeps_the_first_match()`
 - `test_unresolvable_path_falls_back_to_the_raw_string()`
 
+### `tests/test_import_race.py`
+
+An import adds a library row while another thread walks ``db.tracks``.
+
+- `library()`
+- `growing()`
+- `dropped()`
+- `imported()`
+- `test_known_paths_while_rows_are_added()`
+- `test_track_id_while_rows_are_added()`
+- `test_a_row_added_during_one_check_is_known_to_the_next()`
+- `test_known_check_with_streaming_tracks_hidden()` — With ``hide_streaming`` on, ``db.tracks`` itself loops over the backend's dict.
+- `test_drop_imports_every_file_while_rows_are_added()`
+- `test_drop_whose_known_check_raises_ends_as_failed()` — f1 is the broken one: it says why, and the files around it are imported.
+- `growing_db()` — Three equal tracks in a library that grows with every field read.
+- `test_requests_survive_a_growing_library()`
+- `test_backend_reads_survive_a_growing_library()`
+- `test_metadata_refresh_survives_a_growing_library()` — Hardening only: ``refresh_metadata`` and ``add_track`` already share one lock.
+- `test_missing_artwork_survives_a_growing_library()`
+- `test_playlist_match_index_survives_a_growing_library()` — The index holds the rows it started with and says that it is out of date.
+- `test_artist_catalogue_survives_a_growing_library()`
+- `test_artist_attribution_survives_a_growing_library()`
+
 ### `tests/test_import_tracker.py`
 
 Tests for app/import_tracker.py — live import-progress tracker.

@@ -554,7 +554,7 @@ class AnalysisDBWriter:
             List of track IDs that need analysis
         """
         unanalyzed = []
-        for tid, track in self.live_db.tracks.items():
+        for tid, track in list(self.live_db.tracks.items()):
             bpm = track.get("BPM", 0)
             if not bpm or bpm <= 0 or not self._has_anlz_dat(tid):
                 unanalyzed.append(tid)

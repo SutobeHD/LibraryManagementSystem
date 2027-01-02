@@ -649,7 +649,7 @@ def _iter_local(
         return []
     out: list[tuple[str, Mapping[str, Any]]] = []
     if isinstance(local_tracks, Mapping):
-        items: Iterable[tuple[Any, Any]] = local_tracks.items()
+        items: Iterable[tuple[Any, Any]] = list(local_tracks.items())
     else:
         items = ((None, track) for track in local_tracks)
     for key, track in items:
