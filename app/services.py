@@ -1666,8 +1666,9 @@ class ImportManager:
                     art_data = audio_tags.read_artwork(file_path)
 
                 if art_data:
-                    # Save with unique name based on file stem
-                    bg_name = f"{file_path.stem}_{int(time.time())}.jpg"
+                    # Not <file name>_<second>: two files of the same name imported
+                    # together shared one picture. The live library renames it after its row.
+                    bg_name = f"import-{uuid.uuid4().hex}.jpg"
                     bg_path = COVERS_DIR / bg_name
                     with open(bg_path, "wb") as f:
                         f.write(art_data)

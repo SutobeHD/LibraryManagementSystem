@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from pathlib import Path
 
 from app.data_dir import app_data_dir
@@ -30,6 +31,15 @@ def _lms_data_dir() -> Path:
 COVERS_DIR = _lms_data_dir() / "covers"
 # Read-only: the code-tree folder COVERS_DIR used to be (dev checkouts).
 LEGACY_COVERS_DIR = Path(__file__).resolve().parent / "data" / "covers"
+
+# A cover the import saved for one master.db row: row-<djmdContent.uuid>.jpg. Nothing
+# goes into master.db for it, so the uuid in the name is the whole link. It is the only
+# certain one: the id exists in other libraries too, a path changes with a rename, and a
+# deleted and re-imported file is a new row with a new uuid.
+_ROW_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+_ROW_COVER = re.compile(rf"row-({_ROW_UUID.pattern})\.jpg")
+# First bytes of what an <img> and Pillow can show: JPEG, PNG, GIF, BMP (WebP: below).
+_IMAGE_MAGIC = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"GIF8", b"BM")
 
 
 class ArtworkPathError(ValueError):
@@ -67,8 +77,8 @@ def resolve_artwork_path(path: str) -> Path:
     Rekordbox share pass.
 
     Raises:
-        ArtworkPathError: 404 empty path or no such file, 400 not an image type,
-            403 outside every allowed folder.
+        ArtworkPathError: 404 empty path, no such file or a saved row cover that is
+            broken, 400 not an image type, 403 outside every allowed folder.
     """
     if not path:
         raise ArtworkPathError(404, "No path provided")
@@ -91,7 +101,23 @@ def resolve_artwork_path(path: str) -> Path:
         raise ArtworkPathError(403, "Access denied: path outside allowed artwork directories")
     if not file_path.is_file():
         raise ArtworkPathError(404, "Artwork file not found")
+    if _ROW_COVER.fullmatch(file_path.name) and not _holds_image(file_path):
+        raise ArtworkPathError(404, "Saved cover is not an image")
     return file_path
+
+
+def is_image_data(data: bytes) -> bool:
+    """Whether the bytes start like a picture the app can show or put on a stick."""
+    return data.startswith(_IMAGE_MAGIC) or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")
+
+
+def _holds_image(path: Path) -> bool:
+    try:
+        with path.open("rb") as handle:
+            return is_image_data(handle.read(12))
+    except OSError as exc:
+        logger.debug("[artwork] saved cover %s not readable: %s", path, exc)
+        return False
 
 
 def library_artwork_file(path: str | None) -> Path | None:
@@ -106,3 +132,53 @@ def library_artwork_file(path: str | None) -> Path | None:
     except OSError as exc:  # resolve() on an unreadable / malformed path
         logger.debug("[artwork] library cover %r not resolvable: %s", path, exc)
         return None
+
+
+def keep_cover_for_row(saved: str, row_uuid: str | None) -> str:
+    """Name the cover an import just saved after its master.db row; returns its path.
+
+    Without that name the cover is gone after a restart (`saved_row_cover`). Only a file
+    of this import is renamed: one outside `COVERS_DIR`, or one that already belongs to a
+    row, comes back unchanged, like a cover that could not be renamed.
+    """
+    uuid = (row_uuid or "").strip().lower()
+    if not saved:
+        return saved
+    source = Path(saved)
+    if source.parent != COVERS_DIR.resolve() or _ROW_COVER.fullmatch(source.name):
+        return saved
+    if not _ROW_UUID.fullmatch(uuid):
+        logger.warning("[artwork] row uuid %r unusable, cover lasts until a restart", row_uuid)
+        return saved
+    target = source.with_name(f"row-{uuid}.jpg")
+    try:
+        source.replace(target)
+    except OSError as exc:
+        logger.warning("[artwork] cover of row %s lasts until a restart: %s", uuid, exc)
+        return saved
+    return str(target)
+
+
+def saved_row_covers() -> dict[str, str]:
+    """Row uuid -> cover saved by an import, from one look at `COVERS_DIR`.
+
+    No picture is opened here (5000 opens took seconds, the whole track load 0.06 s):
+    empty files are left out, a broken one is refused by `resolve_artwork_path`. Covers
+    of imports before this naming (`<file name>_<second>.jpg`) fit no row for certain
+    and are left out too; they stay on disk.
+    """
+    covers: dict[str, str] = {}
+    try:
+        with os.scandir(COVERS_DIR.resolve()) as entries:
+            for entry in entries:
+                match = _ROW_COVER.fullmatch(entry.name)
+                if match and entry.is_file() and entry.stat().st_size:
+                    covers[match.group(1)] = entry.path
+    except OSError as exc:  # no import yet, or the folder is not readable
+        logger.debug("[artwork] covers folder not listed: %s", exc)
+    return covers
+
+
+def saved_row_cover(covers: dict[str, str], row_uuid: str | None) -> str:
+    """The cover in `covers` that belongs to this row, "" when there is none."""
+    return covers.get((row_uuid or "").strip().lower(), "")
