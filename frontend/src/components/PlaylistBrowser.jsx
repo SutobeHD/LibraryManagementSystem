@@ -22,6 +22,7 @@ import { labelPlaylistsSummary } from '../utils/labelPlaylists';
 import { onLibraryTracksChanged, onPlaylistsChanged } from '../utils/libraryEvents';
 import { playlistAnalysis } from '../utils/playlistAnalysis';
 import { duplicatePlaylist } from '../utils/playlistCopy';
+import { folderHold, isTrackDrag, trackDroppedOn, trackOverNode } from '../utils/trackDrag';
 import { refreshTracks } from '../utils/trackRefresh';
 import { libraryErrorText } from '../utils/xmlLibrary';
 import {
@@ -76,11 +77,14 @@ const PlaylistNode = ({
     onSelect,
     onContextMenu,
     onMoveNode,
+    onDropTrack,
     onRename,
     selectedId,
 }) => {
     const [open, setOpen] = useState(level < 1);
     const [dragOver, setDragOver] = useState(null); // "top", "center", "bottom"
+    const [hold] = useState(() => folderHold(() => setOpen(true)));
+    useEffect(() => hold.stop, [hold]);
     const isFolder = node.Type === '0';
     const isIntelligent = node.Type === '4';
     const isRegularPlaylist = node.Type === '1';
@@ -110,6 +114,11 @@ const PlaylistNode = ({
     };
 
     const handleDragOver = (e) => {
+        if (isTrackDrag(e.dataTransfer)) {
+            setDragOver(trackOverNode(e, node));
+            if (isFolder && !open) hold.start();
+            return;
+        }
         if (isIntelligent) return;
         e.preventDefault();
         e.stopPropagation();
@@ -122,12 +131,22 @@ const PlaylistNode = ({
         e.dataTransfer.dropEffect = 'move';
     };
 
-    const handleDragLeave = () => setDragOver(null);
+    const handleDragLeave = (e) => {
+        setDragOver(null);
+        // Also fired between the icon and the name: that is not leaving the row.
+        if (!e.currentTarget.contains(e.relatedTarget)) hold.stop();
+    };
 
     const handleDrop = (e) => {
         e.preventDefault();
         e.stopPropagation();
         setDragOver(null);
+        hold.stop();
+        if (isTrackDrag(e.dataTransfer)) {
+            const trackId = trackDroppedOn(e.dataTransfer, node);
+            if (trackId) onDropTrack(node.ID, trackId);
+            return;
+        }
         try {
             const data = JSON.parse(e.dataTransfer.getData('application/json'));
             if (!data.id || data.id === node.ID) return;
@@ -231,6 +250,7 @@ const PlaylistNode = ({
                         onSelect={onSelect}
                         onContextMenu={onContextMenu}
                         onMoveNode={onMoveNode}
+                        onDropTrack={onDropTrack}
                         onRename={onRename}
                         selectedId={selectedId}
                     />
@@ -922,6 +942,7 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                 variant="minimal"
                 onSortedTracksChange={handleSortedTracksChange}
                 onReorder={canEditPlaylist ? tableHandlers.reorder : undefined}
+                dragToPlaylists
                 onRemove={canEditPlaylist ? tableHandlers.remove : undefined}
                 // The live Rekordbox library cannot delete tracks (rbox 0.1.7): no menu item there.
                 onDelete={canDeleteTracks ? tableHandlers.deleteFromCollection : undefined}
@@ -1056,11 +1077,13 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                             playlistMenu.open(e, LIBRARY_ROOT, 'Library');
                     }}
                     onDragOver={(e) => {
+                        if (isTrackDrag(e.dataTransfer)) return;
                         e.preventDefault();
                         e.dataTransfer.dropEffect = 'move';
                     }}
                     onDrop={(e) => {
                         e.preventDefault();
+                        if (isTrackDrag(e.dataTransfer)) return;
                         try {
                             const data = JSON.parse(e.dataTransfer.getData('application/json'));
                             if (data.id && handleMoveNode) {
@@ -1091,6 +1114,7 @@ const PlaylistBrowser = ({ onSelectTrack, onEditTrack, onPlayTrack, libraryStatu
                             onSelect={handleSelect}
                             onContextMenu={onPlaylistContextMenu}
                             onMoveNode={handleMoveNode}
+                            onDropTrack={handleAddToPlaylist}
                             onRename={handleRename}
                             selectedId={selectedPlaylist?.ID}
                         />

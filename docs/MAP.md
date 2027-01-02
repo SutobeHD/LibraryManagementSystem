@@ -258,6 +258,7 @@
 | `frontend/src/components/phraseBatchPoll.js` | What a failed GET /api/phrase/batch/status means for the poll loop of usePhraseBatch. |
 | `frontend/src/components/phraseBatchPoll.test.js` | node --test frontend/src/components/phraseBatchPoll.test.js Which failed status request ends the poll of a ph… |
 | `frontend/src/components/playlistAddTrack.test.js` | What the playlist view says when a track cannot be added: the real `handleAddToPlaylist`, taken out of Playli… |
+| `frontend/src/components/playlistTrackDrag.test.js` | Dragging a track row onto the playlist tree: the real PlaylistBrowser and TrackTable, rendered once on the se… |
 | `frontend/src/components/shared/contextMenuModel.js` | Pure helpers of the app-wide context-menu system (no React, no DOM globals at import), |
 | `frontend/src/components/shared/contextMenus.test.js` | node --test frontend/src/components/shared/contextMenus.test.js The app-wide context-menu system: the item mo… |
 | `frontend/src/components/shared/menuActions.js` | Side effects shared by context-menu items: clipboard, Explorer, external links. |
@@ -382,6 +383,7 @@
 | `frontend/src/utils/syncResults.js` | What the SoundCloud sync result panel shows. |
 | `frontend/src/utils/syncResults.test.js` | node:test — `node --test frontend/src/utils/syncResults.test.js` |
 | `frontend/src/utils/theme.js` | theme — UI skin selection (per device, localStorage). |
+| `frontend/src/utils/trackDrag.js` | What a track row dragged onto the playlist tree may do. |
 | `frontend/src/utils/trackRefresh.js` | Brings track rows a view already holds up to date after a batch changed them (utils/libraryEvents.js), withou… |
 | `frontend/src/utils/trackRefresh.test.js` | trackRefresh: rows a view holds take the new path / comment after a batch, keep their order, and a refreshed … |
 | `frontend/src/utils/trackSearch.js` | Token search for the Collection / playlist views. |

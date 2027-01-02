@@ -294,6 +294,10 @@ export const LIBRARY_NOTICE_SEEN_KEY = 'lms.libraryNoticeSeen';
 // scrolls; the likes alone can miss thousands, and these rows are plain DOM.
 export const SYNC_MISSING_MAX_ROWS = 200;
 
+// How long a dragged track has to be held over a closed folder of the playlist tree
+// until the folder opens.
+export const FOLDER_OPEN_HOLD_MS = 700;
+
 // Matches the match inspector renders before "+N weitere"; its filter searches all of them.
 export const MATCH_INSPECTOR_MAX_ROWS = 200;
 
