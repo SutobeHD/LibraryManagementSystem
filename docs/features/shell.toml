@@ -72,12 +72,11 @@ id = "confirm-prompt-modals"
 group = "Feedback"
 name = "Confirm/Prompt-Modals"
 status = "shipped"
-test = "getestet"
-tested = "2026-11-22"
+test = "testen"
 desc = "Promise-basierter Ersatz für window.confirm/prompt, Rename-Dialog."
-paths = ["frontend/src/components/ConfirmModal.jsx", "frontend/src/components/confirmDefaultButton.test.js", "frontend/src/components/PromptModal.jsx", "frontend/src/components/RenameModal.jsx", "frontend/src/utils/dialogKeys.js", "frontend/src/utils/dialogKeys.test.js"]
-todo = ["Fokus geht nach dem Schließen nicht zum auslösenden Knopf zurück", "PromptModal und RenameModal halten Tab nicht im Dialog"]
-notes = "2026-12-29: defaultButton 'cancel' gibt Fokus und Enter dem Abbrechen-Knopf, genutzt von 'Discard changes?' im Ranking (Leertaste verwarf dort die Änderung, im UI-Check gesehen); 2 node-Tests mit dem echten Dialog, UI danach nicht geöffnet. 2026-12-28 (fix/ranking-ask-before-drop): Confirm-Dialog: Enter auf Cancel/X bricht ab (bestätigte vorher immer), gehaltenes Enter tut nichts, Tab bleibt im Dialog; Wechsel in der Radio-Liste lässt den Fokus dort (sprang vorher auf Bestätigen); 4 node-Tests der Tastenlogik (dialogKeys.js), Dialog selbst damals ohne Komponententest. PC-Test 2026-11-22 (Kopie der Library, main f3ce85d): Prompt/Rename/Confirm-Modals für Playlist anlegen, umbenennen, löschen und Track löschen; nie ein Browser-Dialog."
+paths = ["frontend/src/components/ConfirmModal.jsx", "frontend/src/components/confirmDefaultButton.test.js", "frontend/src/components/PromptModal.jsx", "frontend/src/components/RenameModal.jsx", "frontend/src/components/dialogFocusReturn.test.js", "frontend/src/utils/dialogFocus.js", "frontend/src/utils/dialogKeys.js", "frontend/src/utils/dialogKeys.test.js"]
+todo = ["UI-Check der Fokus-Rückgabe (Prompt, Rename, Confirm)", "ConfirmModal ohne role=dialog und Namen", "Fokus geht verloren, wenn der auslösende Knopf nach der Antwort gesperrt ist (z. B. während des Laufs)"]
+notes = "2027-01-01 (fix/dialog-focus-return): useDialogFocus (utils/dialogFocus.js) für alle drei: Fokus nach dem letzten Dialog zurück zum Auslöser, Tab bleibt im Dialog, Enter/Escape auf jedem Element, nur der oberste Dialog reagiert, gehaltenes Enter klickt den Auslöser nicht; Prompt/Rename mit role=dialog. 24 node-Tests mit den echten Komponenten (Renderer und DOM als Attrappe), 19 davon rot auf der Basis; in der App nicht geöffnet. 2026-12-29: defaultButton 'cancel' gibt Fokus und Enter dem Abbrechen-Knopf, genutzt von 'Discard changes?' im Ranking (Leertaste verwarf dort die Änderung, im UI-Check gesehen); 2 node-Tests mit dem echten Dialog, UI danach nicht geöffnet. 2026-12-28 (fix/ranking-ask-before-drop): Confirm-Dialog: Enter auf Cancel/X bricht ab (bestätigte vorher immer), gehaltenes Enter tut nichts, Tab bleibt im Dialog; Wechsel in der Radio-Liste lässt den Fokus dort (sprang vorher auf Bestätigen); 4 node-Tests der Tastenlogik (dialogKeys.js), Dialog selbst damals ohne Komponententest. PC-Test 2026-11-22 (Kopie der Library, main f3ce85d): Prompt/Rename/Confirm-Modals für Playlist anlegen, umbenennen, löschen und Track löschen; nie ein Browser-Dialog."
 
 # ── Kontextmenüs ──────────────────────────────────────────────────────────
 

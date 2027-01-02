@@ -163,7 +163,7 @@ def _store_file(tmp_path_factory):
     mp = pytest.MonkeyPatch()
     db_file = tmp_path_factory.mktemp("artist_catalogue_routes") / "artists.db"
     mp.setattr(schema, "_db_path", lambda: db_file)
-    mp.setattr(schema, "_initialised", False)
+    mp.setattr(schema, "_ready", set())
     _close_thread_conn()
     schema.init_db()
     yield
