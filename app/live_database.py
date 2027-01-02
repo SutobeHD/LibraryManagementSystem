@@ -718,7 +718,7 @@ class LiveRekordboxDB:
         artist_counts = defaultdict(int)
         genre_counts = defaultdict(int)
         artist_artworks = {}
-        for t in self.tracks.values():
+        for t in list(self.tracks.values()):
             if t.get("Artist"):
                 track_artists = self._split_artists(t["Artist"])
                 for artist in track_artists:
@@ -760,7 +760,7 @@ class LiveRekordboxDB:
     def get_all_labels(self) -> list[dict[str, Any]]:
         label_counts = defaultdict(int)
         label_artworks = {}
-        for t in self.tracks.values():
+        for t in list(self.tracks.values()):
             label = t.get("Label")
             if label:
                 normalized = self._normalize_artist_name(
@@ -784,7 +784,7 @@ class LiveRekordboxDB:
     def get_all_albums(self) -> list[dict[str, Any]]:
         album_counts = defaultdict(int)
         album_artworks = {}
-        for t in self.tracks.values():
+        for t in list(self.tracks.values()):
             album = t.get("Album")
             if album:
                 album_counts[album] += 1
@@ -864,7 +864,7 @@ class LiveRekordboxDB:
             return []
         return [
             t
-            for t in self.tracks.values()
+            for t in list(self.tracks.values())
             if artist_name in self._split_artists(t.get("Artist", ""))
         ]
 
@@ -874,7 +874,7 @@ class LiveRekordboxDB:
             return []
         return [
             t
-            for t in self.tracks.values()
+            for t in list(self.tracks.values())
             if self._normalize_artist_name(t.get("Label", "")) == label_name
         ]
 
@@ -882,7 +882,7 @@ class LiveRekordboxDB:
         album_name = next((a["name"] for a in self.get_all_albums() if a["id"] == aid), None)
         if not album_name:
             return []
-        return [t for t in self.tracks.values() if t.get("Album") == album_name]
+        return [t for t in list(self.tracks.values()) if t.get("Album") == album_name]
 
     def get_playlist_tree(self) -> list[dict[str, Any]]:
         if not self.playlists:
@@ -994,7 +994,7 @@ class LiveRekordboxDB:
             return []
 
         test = self.smart_list_test(xml_rules)
-        filtered = [track for track in self.tracks.values() if test(track)] if test else []
+        filtered = [track for track in list(self.tracks.values()) if test(track)] if test else []
         logger.debug(f"Dynamic filter complete. Found {len(filtered)} matches.")
         return filtered
 
@@ -1669,7 +1669,7 @@ class LiveRekordboxDB:
 
     def get_unanalyzed_track_ids(self) -> list:
         """Returns list of track IDs that have BPM=0 or no beatgrid."""
-        return [tid for tid, t in self.tracks.items() if not t.get("BPM") or t["BPM"] <= 0]
+        return [tid for tid, t in list(self.tracks.items()) if not t.get("BPM") or t["BPM"] <= 0]
 
     def rename_playlist(self, pid, new_name):
         try:

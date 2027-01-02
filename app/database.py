@@ -878,7 +878,7 @@ class RekordboxXMLDB:
     def _extract_metadata(self):
         artist_counts = defaultdict(int)
         genre_counts = defaultdict(int)
-        for t in self.tracks.values():
+        for t in list(self.tracks.values()):
             if t.get("Artist"):
                 track_artists = self._split_artists(t["Artist"])
                 for artist in track_artists:
@@ -914,7 +914,7 @@ class RekordboxXMLDB:
     @lru_cache(maxsize=1)
     def get_all_labels(self):
         label_counts = defaultdict(int)
-        for t in self.tracks.values():
+        for t in list(self.tracks.values()):
             label = t.get("Label")
             if label:
                 normalized = self._normalize_artist_name(label)
@@ -927,7 +927,7 @@ class RekordboxXMLDB:
     @lru_cache(maxsize=1)
     def get_all_albums(self):
         album_counts = defaultdict(int)
-        for t in self.tracks.values():
+        for t in list(self.tracks.values()):
             album = t.get("Album")
             if album:
                 album_counts[album] += 1
@@ -993,7 +993,7 @@ class RekordboxXMLDB:
             return []
         return [
             t
-            for t in self.tracks.values()
+            for t in list(self.tracks.values())
             if artist_name in self._split_artists(t.get("Artist", ""))
         ]
 
@@ -1003,7 +1003,7 @@ class RekordboxXMLDB:
             return []
         return [
             t
-            for t in self.tracks.values()
+            for t in list(self.tracks.values())
             if self._normalize_artist_name(t.get("Label", "")) == label_name
         ]
 
@@ -1011,7 +1011,7 @@ class RekordboxXMLDB:
         album_name = next((a["name"] for a in self.get_all_albums() if a["id"] == aid), None)
         if not album_name:
             return []
-        return [t for t in self.tracks.values() if t.get("Album") == album_name]
+        return [t for t in list(self.tracks.values()) if t.get("Album") == album_name]
 
     def add_track(self, track_data):
         self._require_open()
@@ -1537,7 +1537,7 @@ class RekordboxDB:
             return p.startswith(_STREAMING_PREFIXES)
 
         if isinstance(tracks_source, dict):
-            return {tid: t for tid, t in tracks_source.items() if not is_streaming(t)}
+            return {tid: t for tid, t in list(tracks_source.items()) if not is_streaming(t)}
         elif isinstance(tracks_source, list):
             return [t for t in tracks_source if not is_streaming(t)]
         return tracks_source
@@ -1869,7 +1869,7 @@ class RekordboxDB:
     def get_tracks_missing_artwork(self) -> list[dict[str, Any]]:
         """Returns a list of tracks where Artwork is empty or None."""
         missing: list[dict[str, Any]] = []
-        for t in self.tracks.values():
+        for t in list(self.tracks.values()):
             if not t.get("Artwork"):
                 missing.append(t)
         return missing
