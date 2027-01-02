@@ -304,6 +304,11 @@ features = [
   "genre-definition-schema",
   # Analyse
   "analysis-engine-ideas",
+  # Track-Abschnitte (Wunsch 2026-12-23)
+  "track-section-detection",
+  "track-section-view",
+  "section-hot-cues",
+  "section-pattern-playlists",
   # Studio / DAW (2026-12-23 aus 0.4 hierher: bleibt in der App, keine Bedingung für 1.0)
   "dj-edit-daw",
   "daw-state-reducer",

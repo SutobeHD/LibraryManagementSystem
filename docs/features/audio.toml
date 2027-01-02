@@ -70,6 +70,17 @@ related = ["track-editor-panels", "appearance-settings"]
 todo = ["Einstellung 'custom' (setzt auch der Knopf 'Rekordbox-Farben übernehmen') zeigt keine Bandfarben: useMultibandLayers.js kennt nur rgb und 3band, waveform_color_* liest nur die Settings-Seite. Der Modus-Knopf in Ranking kennt custom nicht und überschreibt es beim Klick in den Settings mit blue (WaveformEditor.jsx handleToggleVisualMode)", "Option B: ein Renderer, 3 Bänder aus PWV7, Stile x Paletten in Ranking und Track-Editor - erst nach Track-Editor-Seite und Ausbau des vollen Modus", "Vier verschiedene Band-Trennungen vereinheitlichen (Writer 200/2000, API 250/2500, Studio 400/2000, Rust 250/4000 Hz)", "MP3: PWV7 liegt je Datei 0, rund 25 oder rund 51 ms neben dem Ton (Stichproben 6, 10 und 16 Dateien: 0 bis 52 ms), Versatz je Datei mit mp3_lead_in_s ausgleichen, keine Konstante; gegen den Browser-Decoder prüfen", "Mockup der Stile inkl. 6 Bänder"]
 notes = "Doc evaluated 2026-12-26, Empfehlung Option B. Gemessen an der Library-Kopie (nur gelesen): 5074 von 5075 Tracks haben eine .2EX, 5123 von 5125 PWV7 nicht leer; Lesen 0,7 ms / 128 kB statt 1,1 s / 2,6 MB JSON über generate_multiband_waveform (Median 10 Tracks, 150/s; nur beim ersten Öffnen, danach Disk-Cache von /api/audio/waveform). Sinnvolles Maximum 6 Bänder (Zusatzinfo 2,3 / 3,2 / 3,4 bei 3 / 6 / 8). Nichts gebaut, kein Mockup."
 
+[[feature]]
+id = "track-section-view"
+group = "Waveform"
+name = "Abschnitts-Ansicht (farbige Blöcke)"
+status = "idea"
+desc = "Zeigt jeden Track als Reihe farbiger, beschrifteter Blöcke: Kick/Bass-Teile, Teile ohne Bass, Melodie, Break klar voneinander abgegrenzt, eine feste Farbe pro Abschnittstyp."
+depends_on = ["track-section-detection"]
+related = ["waveform-overhaul", "track-editor-panels", "appearance-settings", "track-table"]
+todo = ["Ort festlegen: Spalte in der Trackliste (Aufbau vieler Tracks untereinander vergleichen), Track-Editor oder beides", "Vorbild klären: User nennt ein Deadmau5-Projekt - Screenshot/Link holen", "Farben pro Abschnittstyp, gleich wie bei section-hot-cues"]
+notes = "Wunsch 2026-12-23. Schwester-Idee section-length-waveform (Farbe nach Abschnittslänge in Takten) liegt nur uncommittet in docs/features/audio.toml im Haupt-Checkout (feat/artist-hub) - gemeinsame Spalte, zwei Farbmodi."
+
 # ── DAW-Editor ────────────────────────────────────────────────────────────
 
 [[feature]]
