@@ -486,7 +486,6 @@ audio_tags — write metadata back to the source audio file.
 - `FileWriteLocks` — Context manager holding the tag-write lock of every file in ``paths``.
 - `write_tags()` — Mirror updates into the audio file's native tag format.
 - `read_artwork()` — The first embedded cover of an audio file, or None.
-- `load_artwork()` — Read an artwork file from disk into bytes, or None on any failure.
 - `read_tags()` — Read metadata tags from any supported audio file.
 
 ### `app/auth.py`
@@ -961,7 +960,11 @@ Library artwork path -> image file on disk.
 - `rekordbox_share_dir()` — Rekordbox 6/7 share folder (root of ImagePath), or None without APPDATA.
 - `legacy_covers_dirs()` — Folders older builds wrote imported covers to; read, never written.
 - `resolve_artwork_path()` — The image file a library artwork path points at.
+- `is_image_data()` — Whether the bytes start like a picture the app can show or put on a stick.
 - `library_artwork_file()` — `resolve_artwork_path`, or None where the route would answer an error.
+- `keep_cover_for_row()` — Name the cover an import just saved after its master.db row; returns its path.
+- `saved_row_covers()` — Row uuid -> cover saved by an import, from one look at `COVERS_DIR`.
+- `saved_row_cover()` — The cover in `covers` that belongs to this row, "" when there is none.
 
 ### `app/library_files.py`
 
@@ -6832,9 +6835,8 @@ Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadm
 - `  FakeLibrary.get_track_details()`
 - `  FakeLibrary.refresh_metadata()`
 - `  FakeLibrary.update_tracks_metadata()`
-- `TagProbe` — ``audio_tags.write_tags`` / ``load_artwork`` without a file.
+- `TagProbe` — ``audio_tags.write_tags`` without a file.
 - `  TagProbe.write_tags()`
-- `  TagProbe.load_artwork()`
 - `registry_file()`
 - `settings()` — Never the developer's settings.json; a test flips keys on the returned dict.
 - `lock()`
@@ -6864,7 +6866,7 @@ Collectors of scripts/dev_dashboard.py: workflow journals, decisions TOML, roadm
 - `test_calling_again_repairs_a_failed_tag_write()` — The library diff is empty on the retry; the file must still get the names.
 - `test_a_retry_whose_tag_write_fails_again_is_still_partial()`
 - `test_with_tag_writing_off_no_change_stays_no_change()`
-- `test_a_track_without_a_cover_is_tagged_without_one()`
+- `test_the_cover_in_the_file_stays_whatever_cover_the_library_has()` — The library cover is the one saved at import; the file's may be newer since.
 - `test_a_failed_library_write_is_500_and_nothing_else_moves()`
 - `test_undo_puts_the_downloaded_names_back_everywhere()` — Undo sends ``recognition.artist`` / ``title`` — what the downloader tagged.
 - `test_a_new_artist_name_refreshes_the_artist_list()` — The hub and the next download's recognizer read db.artists — a cache.
@@ -7391,6 +7393,23 @@ Convert on import (``app/import_convert.py``) + the converter helpers it reuses.
 - `  TestLeftOverOriginal.test_only_a_recorded_source_is_read()`
 - `  TestLeftOverOriginal.test_unreadable_record_imports_as_before()`
 - `test_import_by_hand_of_a_remembered_file_still_shows_its_error()`
+
+### `tests/test_import_cover_restart.py`
+
+An imported track keeps its cover in the app after a restart.
+
+- `covers()`
+- `test_imported_cover_survives_a_restart()`
+- `test_cover_of_rekordbox_wins()`
+- `test_renamed_track_keeps_its_cover_and_a_new_file_at_its_old_path_gets_none()`
+- `test_deleted_and_imported_again_shows_the_new_cover()`
+- `test_same_id_and_same_file_in_another_library()`
+- `test_two_files_of_one_name_imported_in_the_same_second()` — The second picture overwrote the first before either had its final name.
+- `test_unusable_picture_means_no_cover()`
+- `test_broken_picture_is_refused_where_it_is_used()` — Loading the library opens no picture; app and stick each look.
+- `test_older_pictures_stay_on_disk_unused()` — `<file name>_<second>.jpg` fits two rows with that file name: no guess.
+- `test_only_the_picture_of_this_import_is_renamed()`
+- `test_one_look_at_the_folder_and_no_picture_opened_per_load()`
 
 ### `tests/test_import_dedup.py`
 

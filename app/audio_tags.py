@@ -532,20 +532,6 @@ def read_artwork(path: str | Path) -> bytes | None:
     return None
 
 
-def load_artwork(image_path: str | Path) -> bytes | None:
-    """Read an artwork file from disk into bytes, or None on any failure."""
-    if not image_path:
-        return None
-    p = Path(image_path)
-    if not p.is_file():
-        return None
-    try:
-        return p.read_bytes()
-    except Exception as exc:
-        logger.warning("Could not load artwork %s: %s", image_path, exc)
-        return None
-
-
 # Tag-key candidates per format. Mutagen's auto-detected `File` exposes raw
 # tag containers, so we probe each format's canonical keys in priority order.
 # This is deliberate (not a workaround): older M4A and legacy ID3v1 files use

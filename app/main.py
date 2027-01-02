@@ -7533,10 +7533,9 @@ def _download_names_tags(tid: str, track: Mapping[str, Any], names: dict[str, An
         src = track.get("path")
         if not src:
             return "skipped"
-        art_path = track.get("Artwork")
-        # Rewriting the tags must not drop the cover.
-        artwork = audio_tags.load_artwork(art_path) if art_path else None
-        return "written" if audio_tags.write_tags(src, names, artwork=artwork) else "failed"
+        # No artwork: the file keeps its own pictures. The library's cover is the one
+        # saved at import and would overwrite a newer one in the file.
+        return "written" if audio_tags.write_tags(src, names) else "failed"
     except Exception as exc:  # best-effort boundary: the library already has the names
         logger.warning("op=download_names tag write failed local=%s err=%s", tid, exc)
         return "error"

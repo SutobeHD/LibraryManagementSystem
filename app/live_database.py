@@ -20,6 +20,7 @@ except ImportError:
     rbox = None
 
 from .anlz_safe import SafeAnlzParser
+from .library_artwork import keep_cover_for_row, saved_row_cover, saved_row_covers
 from .smart_list_rules import SmartListError, TrackTest, track_test
 from .smart_list_rules import parse as parse_smart_list
 from .track_fields import TrackWriteFailed, UnknownTrackIds, normalise_track_updates
@@ -334,6 +335,7 @@ class LiveRekordboxDB:
     def _load_tracks(self):
         self.tracks = {}
         content_items = self.db.get_contents()
+        saved_covers = saved_row_covers()
         for item in content_items:
             tid = str(item.id)
             # Map IDs to names using our pre-loaded maps
@@ -342,6 +344,11 @@ class LiveRekordboxDB:
             genre = self.genre_map.get(item.genre_id, "")
             label = self.label_map.get(item.label_id, "")
             key = self.key_map.get(item.key_id, "")
+
+            # Rekordbox's own cover wins; an import saves one for a row that has none.
+            artwork = getattr(item, "image_path", getattr(item, "image_file_path", ""))
+            if not artwork and saved_covers:
+                artwork = saved_row_cover(saved_covers, getattr(item, "uuid", None)) or artwork
 
             self.tracks[tid] = {
                 "ID": tid,
@@ -361,7 +368,7 @@ class LiveRekordboxDB:
                 "Label": label,
                 "TagIDs": self.track_to_tag_ids.get(tid, []),  # NEU: For smart filtering
                 "TotalTime": float(getattr(item, "length", 0) or 0),
-                "Artwork": getattr(item, "image_path", getattr(item, "image_file_path", "")),
+                "Artwork": artwork,
                 "Bitrate": int(getattr(item, "bit_rate", 0) or 0),
                 "PlayCount": int(getattr(item, "dj_play_count", 0) or 0),
                 "Composer": self.composer_map.get(getattr(item, "composer_id", None), "")
@@ -1059,6 +1066,7 @@ class LiveRekordboxDB:
             logger.info(f"Creating content entry in master.db for: {path}")
             item = self.db.create_content(path)
             tid = str(item.id)
+            artwork = keep_cover_for_row(track_data.get("Artwork", ""), getattr(item, "uuid", None))
 
             # 2. Text metadata. BPM, length and key are not user-editable fields
             # (update_track_metadata refuses them), so step 2b writes them directly.
@@ -1090,7 +1098,7 @@ class LiveRekordboxDB:
                 "TotalTime": written.get("TotalTime", 0.0),
                 "beatGrid": track_data.get("beatGrid", []),
                 "Comment": track_data.get("Comment", ""),
-                "Artwork": track_data.get("Artwork", ""),
+                "Artwork": artwork,
             }
 
             return tid
