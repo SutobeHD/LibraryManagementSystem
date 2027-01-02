@@ -36,7 +36,7 @@ def _close_thread_conn() -> None:
 def store(tmp_path, monkeypatch):
     """Point the sidecar at a throwaway DB and reset its per-process state."""
     monkeypatch.setattr(schema, "_db_path", lambda: tmp_path / "artists.db")
-    monkeypatch.setattr(schema, "_initialised", False)
+    monkeypatch.setattr(schema, "_ready", set())
     _close_thread_conn()
     schema.init_db()
     yield schema

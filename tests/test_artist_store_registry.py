@@ -50,7 +50,7 @@ def _neutral_library_config(monkeypatch):
 def store(tmp_path, monkeypatch):
     """Point the sidecar at a throwaway DB and reset its per-process state."""
     monkeypatch.setattr(schema, "_db_path", lambda: tmp_path / "artists.db")
-    monkeypatch.setattr(schema, "_initialised", False)
+    monkeypatch.setattr(schema, "_ready", set())
     _close_thread_conn()
     schema.init_db()
     yield schema
@@ -664,3 +664,55 @@ def test_browse_writes_nothing() -> None:
 
     assert schema.list_collections() == []
     assert schema.list_favourites() == []
+
+
+def test_the_store_index_asks_once_for_all_aliases(store) -> None:
+    """Every query resolves the data folder; one per collection cost a big store seconds."""
+    for n in range(40):
+        cid = store.create_collection(f"Artist {n:02d}")
+        store.add_alias(cid, f"ARTIST {n:02d} (DJ)")
+    store.create_collection("Warp", kind="label")
+
+    statements: list[str] = []
+    conn = store._connect()
+    conn.set_trace_callback(statements.append)
+    try:
+        index = registry._store_index("artist")
+    finally:
+        conn.set_trace_callback(None)
+
+    assert len(statements) == 2, statements
+    assert list(index.collections) == [c["id"] for c in store.list_collections()]
+    assert list(index.by_alias.items()) == [
+        (row["alias"], cid) for cid in index.collections for row in store.list_aliases(cid)
+    ]
+    assert len(index.by_alias) == 80
+
+
+def test_a_collection_created_between_the_two_reads_is_never_listed_without_aliases(
+    store, monkeypatch
+) -> None:
+    store.create_collection("Boys Noize")
+    real_list, real_aliases = store.list_collections, store.aliases_by_collection
+    reads: list[str] = []
+
+    def between(name, read):
+        def run(*args, **kwargs):
+            result = read(*args, **kwargs)
+            reads.append(name)
+            if len(reads) == 1:
+                late = store.create_collection("Late Artist")
+                store.add_alias(late, "L. Artist")
+            return result
+
+        return run
+
+    monkeypatch.setattr(store, "list_collections", between("collections", real_list))
+    monkeypatch.setattr(store, "aliases_by_collection", between("aliases", real_aliases))
+
+    index = registry._store_index("artist")
+
+    assert sorted(reads) == ["aliases", "collections"]
+    for cid in index.collections:
+        for row in store.list_aliases(cid):
+            assert index.by_alias.get(row["alias"]) == cid, row["alias"]

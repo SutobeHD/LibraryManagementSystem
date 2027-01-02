@@ -97,7 +97,7 @@ def _sidecar_off_limits(tmp_path, monkeypatch):
     at all, so the file's absence at the end of a test is itself an assertion.
     """
     monkeypatch.setattr(schema, "_db_path", lambda: tmp_path / "artists.db")
-    monkeypatch.setattr(schema, "_initialised", False)
+    monkeypatch.setattr(schema, "_ready", set())
     _close_thread_conn()
     yield tmp_path / "artists.db"
     _close_thread_conn()

@@ -381,6 +381,7 @@ artist_store.schema — sidecar DB + migration runner for the Artist Hub (T-3).
 - `add_alias()` — Map a raw library artist string onto a collection.
 - `remove_alias()`
 - `list_aliases()`
+- `aliases_by_collection()` — The aliases of every collection of ``kind``, each list in ``list_aliases`` order.
 - `resolve_alias()` — Collection a raw library artist string belongs to, or None.
 - `set_link()` — Bind a collection to a provider account (SoundCloud today).
 - `get_link()`
@@ -498,7 +499,7 @@ Bearer-token authentication for the FastAPI sidecar.
 
 auth_db — sidecar-local store for per-device paired tokens (Phase-2 auth).
 
-- `init_db()` — Idempotent schema create.
+- `init_db()` — Eager schema create (``_connect`` does it).
 - `create_device()` — Register a freshly-issued device token.
 - `paired_token_valid()` — True iff ``candidate`` matches a non-revoked paired device token.
 - `list_devices()` — All devices (incl.
@@ -1568,6 +1569,7 @@ Lossy origins: what a converted file was before the conversion.
 - `forget()` — Drop the record of a file that was deleted (rollback).
 - `settle()` — The scan's word on one file: verify its record, or write it from ``source``.
 - `sync()` — ``{path key: origin}`` of every library file made from a lossy one.
+- `unreachable()` — ``{path key: origin}`` recorded for library files that cannot be reached (drive off).
 - `pin()` — Give every record without a digest the one of its file; returns how many got it.
 - `limiting_kbps()` — ``{path key: kbps}`` of the lossy originals that limit a bitrate list.
 
@@ -1580,6 +1582,9 @@ File-side inputs of the quality audit: ffprobe facts, the lossy original, the PC
 - `is_lossless_codec()`
 - `mp4_audio_format()` — Sample entry of an MP4's first audio track ("mp4a", "alac"); None when unreadable.
 - `find_chunk()` — (start, length) of the chunk ``wanted`` in an AIFF (">") or WAV ("<") file.
+- `without_tags()` — (start, end) of the file between ID3v2 in front and ID3v1 / APEv2 at the end.
+- `WavAudio` — What a ``.wav`` really holds.
+- `wav_audio()` — Kind and amount of the audio in a ``.wav``; None when it holds none that can be read.
 - `is_lossy_file()` — Whether ``path`` holds lossy audio; None for an extension that is no known audio.
 - `ProbeInfo` — ffprobe facts of the first audio stream (None = unknown).
 - `  ProbeInfo.to_dict()`
@@ -1628,6 +1633,7 @@ Resumable background scan + report / re-format plan assembly.
 - `adopt_moved()` — Move the store rows of renamed or relinked files to the track's new path.
 - `aac_file_kbps()` — Bitrate of an .m4a/.mp4/.aac row, by file size and length.
 - `library_origins()` — ``{store.path_key: origin}`` of the tracks whose file was made from a lossy one.
+- `origins_now()` — ``library_origins`` of a few files for a decision that must not miss a lossy one.
 - `evaluate_track()` — Report row for one library track (verdict + the facts behind it).
 - `build_report()` — Rows for every track + summary counts (tiers, paper/spectral matrix, flags).
 - `filter_rows()`
@@ -1867,9 +1873,9 @@ Strict "is this SoundCloud track already in the library?" check for playlist dow
 
 - `LibraryHit` — One library track, with what the download task and the registry row show of it.
 - `  LibraryHit.lossless()`
-- `  LibraryHit.good_enough()`
 - `LibraryIndex` — The library by (title, artist).
 - `  LibraryIndex.from_db()` — Of the loaded library; empty (every lookup a miss) when none is loaded.
+- `  LibraryIndex.prepare()` — Judge the files ``find`` will ask for; whether there were any.
 - `  LibraryIndex.find()` — The library track to use instead of a download, or None: download.
 
 ### `app/security_compare.py`
@@ -2600,6 +2606,25 @@ Load an uploaded Rekordbox XML as the XML library (``POST /api/xml/import``).
 
 ## frontend/src/ — React Frontend
 
+### `frontend/src/api/announceRows.js`
+
+announcedWrites.js with the app's axios calls and the window event.
+
+- `announceRollback()` — import { announceLibraryTracksChanged } from '../utils/libraryEvents'; import { createRollbackAnnou…
+
+### `frontend/src/api/announcedWrites.js`
+
+Library writes that other views have to hear about (utils/libraryEvents.js): a Name Fixer job, its revert and a converter rollback.
+
+- `rowChanges()` — const isRefused = (error) => { const status = error?.response?.status; return status >= 400 && stat…
+- `createRowAnnouncer()` — `(fields, ids?) => Promise`: reads the library once and announces its rows.
+- `createJobRunner()` — `(start, { changed, onProgress, isCancelled }) => Promise<{ start, result }>`: starts a backend job…
+- `createRollbackAnnouncer()` — `(error?) => Promise`: to be called once after the rollback request, with its error if it failed.
+
+### `frontend/src/api/announcedWrites.test.js`
+
+node --test frontend/src/api/announcedWrites.test.js After a Name Fixer job, its revert and a converter rollback the open views hear about …
+
 ### `frontend/src/api/api.js`
 
 ─── EC2: Runtime detection of Tauri context ───────────────────────────────────
@@ -2641,7 +2666,10 @@ metadataFixer — HTTP surface of the metadata (artist/title) fixer.
 
 - `fetchScanCsv()` — export const errorMessage = (error, fallback) => { const detail = detailOf(error); if (error?.respo…
 - `applyFixes()` — Write the ticked findings.
-- `revertRun()`
+
+### `frontend/src/api/metadataFixer.test.js`
+
+node --test frontend/src/api/metadataFixer.test.js applyFixes, revertRun and announceRollback as the app wires them: the real axios instanc…
 
 ### `frontend/src/api/quality.js`
 
@@ -2674,6 +2702,10 @@ restoreLibrary — put a restarted backend back into the UI's library mode and X
 - `withPageCount()` — The status as the page gets it.
 - `watchLibraryRestore()` — Call before asking for the library status.
 - `restoreLibrary()` — @param {object} api axios instance @param {object} ui @param {string} ui.mode library mode of the U…
+
+### `frontend/src/api/scLoginOnClick.test.js`
+
+node --test frontend/src/api/scLoginOnClick.test.js The real api.js as the desktop app runs it (fake Tauri IPC, fake axios adapter): a dead…
 
 ### `frontend/src/api/scRefreshClassification.js`
 
@@ -3153,6 +3185,12 @@ useDawShortcuts — keyboard-shortcut binding for the DJ Edit DAW.
 
 - `useDawShortcuts()`
 
+### `frontend/src/components/daw/useOpenTrackRefresh.js`
+
+What the loader takes from a library row -> the editor's name for it (useTrackLoader.js).
+
+- `useOpenTrackRefresh()` — Keeps the open track's file and names up to date when a tool of another view changed them (Smart Re…
+
 ### `frontend/src/components/daw/usePlayheadClock.js`
 
 usePlayheadClock — owns the live playhead store for one DAW instance.
@@ -3173,6 +3211,10 @@ useUnsavedGuard — asks before unsaved edits are replaced by another track or p
 - `trackFile()` — Library rows carry `path`, older .rbep-derived tracks one of the other names.
 - `trackId()`
 - `useUnsavedGuard()` — @param {Object} opts @param {{ current: Object }} opts.stateRef - Latest DAW state @param {boolean}…
+
+### `frontend/src/components/dialogFocusReturn.test.js`
+
+Keyboard and focus of the three dialogs: Tab stays inside, Enter and Escape work from every element, and after closing the focus is back on…
 
 ### `frontend/src/components/downloads/recognitionCopy.js`
 
@@ -3372,6 +3414,10 @@ Item builders for every right-click menu in the app (shared/ContextMenu.jsx rend
 - `importFileMenuItems()` — export function formatConverterFileMenuItems(file, a) { const path = file.source || ''; return norm…
 - `xmlImportMenuItems()` — export function importViewMenuItems({ importing, fileCount }, a) { return normalizeItems([ { id: 'b…
 - `xmlCleanMenuItems()` — XML Cleaner, page or one finding.
+
+### `frontend/src/components/soundCloudLoginViews.test.js`
+
+node --test frontend/src/components/soundCloudLoginViews.test.js A login, also one through the account chip, reaches the open SoundCloud vi…
 
 ### `frontend/src/components/trackEditor/cueMarkers.js`
 
@@ -3643,6 +3689,7 @@ Frontend-wide constants.
 - `CLEAN_TITLES_PREVIEW_ROWS()` — Before/after pairs the "Clean" confirm dialog lists before it writes any title.
 - `RENAME_PREVIEW_ROWS()` — Rows the Smart Rename preview and its result list show before "… and N more".
 - `LIBRARY_TOOL_TIMEOUT_MS()` — Axios timeout for POST /api/tools/rename and /api/tools/batch-comment.
+- `FORMAT_SWAP_ROLLBACK_TIMEOUT_MS()` — Axios timeout for POST /api/library/format-swap/rollback.
 - `ARTIST_DISCOVER_TIMEOUT_MS()` — Axios timeout for GET /api/artists/discover.
 - `ARTIST_SYNC_RUN_TIMEOUT_MS()` — Axios timeout for POST /api/artists/sync/run.
 - `ARTIST_SYNC_STATUS_POLL_MS()` — Poll cadence for GET /api/artists/sync/status while the Artists tab is open.
@@ -3789,6 +3836,12 @@ A library in classic notation keeps it.
 What has to be saved before the app closes.
 
 - `flushBeforeClose()` — export function registerCloseFlush(flush) { flushes.add(flush); return () => flushes.delete(flush);…
+
+### `frontend/src/utils/dialogFocus.js`
+
+Open dialogs, bottom to top: [{ opener }].
+
+- `useDialogFocus()` — const openDialog = () => { const dialog = { opener: returning ?
 
 ### `frontend/src/utils/dialogKeys.js`
 
@@ -4022,6 +4075,21 @@ Local edits of the track table (rating, colour, BPM/Key) without the DOM: an id 
 ### `frontend/src/utils/rowOverrides.test.js`
 
 rowOverrides: an edit made in the table survives a batch rename / comment of the same row, a reload of the list still drops it.
+
+### `frontend/src/utils/scAccount.js`
+
+The state behind the SoundCloud account chip (main.jsx), apart from React and axios.
+
+- `SC_CHECKING()` — The state behind the SoundCloud account chip (main.jsx), apart from React and axios.
+- `SC_SIGNED_IN()`
+- `SC_SIGNED_OUT()`
+- `SC_LOGIN_EXPIRED()`
+- `SC_UNAVAILABLE()`
+- `createScAccount()` — @param {object} deps @param {() => Promise<object|undefined>} deps.fetchUser - the account, rejects…
+
+### `frontend/src/utils/scAccount.test.js`
+
+node --test frontend/src/utils/scAccount.test.js The chip against the real api.js: frontend/src/api/scLoginOnClick.test.js
 
 ### `frontend/src/utils/scDownloadTask.js`
 
@@ -6009,6 +6077,8 @@ Artist-Hub registry tests (T-4 — app/artist_store/registry.py).
 - `test_browse_without_a_library_or_favourites_is_an_empty_page()`
 - `test_browse_lists_a_favourite_the_library_no_longer_contains()` — Raising artist_view_threshold after favouriting must not orphan the star.
 - `test_browse_writes_nothing()`
+- `test_the_store_index_asks_once_for_all_aliases()` — Every query resolves the data folder; one per collection cost a big store seconds.
+- `test_a_collection_created_between_the_two_reads_is_never_listed_without_aliases()`
 
 ### `tests/test_artist_store_schema.py`
 
@@ -6060,6 +6130,7 @@ Artist-Hub sidecar schema tests (T-3 — app/artist_store/schema.py).
 - `  TestWriteLocking.test_concurrent_writers_do_not_lose_rows()`
 - `  TestWriteLocking.test_a_failed_write_rolls_back_and_frees_the_database()` — A writer that raised must not leave its transaction open on the thread.
 - `test_parallel_first_requests_open_a_new_store()` — The Artists page sends several requests at once; the file does not exist yet.
+- `test_a_surviving_thread_gets_the_tables_of_each_new_file()` — The data folder changes while the process, and its thread, go on.
 
 ### `tests/test_artist_sync.py`
 
@@ -7470,6 +7541,8 @@ Library-Health lists (/api/insights/low_quality|lost|no_artwork) answer light ro
 - `test_low_quality_leaves_aac_it_cannot_measure_to_the_row()`
 - `test_low_quality_aac_follows_the_users_threshold()`
 - `test_low_quality_origin_limit_still_lists_a_good_m4a()`
+- `test_low_quality_goes_by_the_file_that_is_there_now()` — A purchased file in the place of a converted one is none, a renamed one still is.
+- `test_low_quality_keeps_a_converted_file_that_cannot_be_reached()` — An external drive that is off: the record of the path still tells.
 
 ### `tests/test_library_measure_anlz.py`
 
@@ -8753,8 +8826,23 @@ A playlist download: limited parallel work, no second import, SoundCloud's order
 - `test_only_a_certain_match_in_good_quality_counts()`
 - `test_an_aac_file_counts_with_its_real_rate()` — Rekordbox stores 1411 for every .m4a, also for one of 96 kbps.
 - `test_an_mp3_inside_a_wav_counts_with_its_real_rate()` — The row says 1411 and the extension lossless; the format tag says MP3.
+- `test_the_cover_of_an_mp3_named_wav_is_no_audio()`
+- `test_a_wav_named_file_that_is_only_a_tag_is_a_miss()`
+- `test_a_wav_whose_writer_left_the_size_open_counts_by_its_audio()`
+- `test_an_mp3_inside_a_wav_that_breaks_off_is_a_miss()` — 80 % of an MP3 320 is as large as a whole MP3 256; an average rate may be a bit off.
 - `origin_store()`
+- `test_an_mp3_of_256_kbps_inside_a_wav_survives_the_whole_second_of_its_row()` — 200.6 s stored as 201: size / length says 255.
+- `test_a_wav_that_holds_no_audio_is_a_miss()`
 - `test_a_file_made_from_a_lossy_one_counts_with_the_rate_of_its_original()`
+- `test_a_purchased_file_in_the_place_of_a_converted_one_counts()`
+- `test_a_converted_file_stays_one_after_a_tag_write_or_a_rename()`
+- `test_an_original_beside_the_file_counts_without_a_record()` — Converted before the app kept records: only the ``.backup-`` file tells.
+- `test_the_cover_of_an_original_beside_the_file_is_no_audio()`
+- `test_a_report_out_of_time_does_not_open_the_originals()` — Thousands of them at the first report: then the rate goes by the whole size.
+- `test_a_converted_file_that_was_away_a_moment_ago_stays_one()` — The drive was off when the Low quality list asked, and is back for the download.
+- `test_a_prepared_index_answers_without_reading_the_store_again()` — ``find`` runs on the event loop, ``prepare`` in a thread before it.
+- `test_files_that_cannot_be_checked_are_downloaded()`
+- `test_a_file_on_a_locked_drive_costs_no_other_track_its_hit()` — ``Path.is_file`` raises for what it does not know as "not there" (BitLocker).
 - `test_a_better_copy_wins_over_a_lossless_file_made_from_an_mp3()`
 - `test_a_library_track_is_linked_and_not_downloaded()`
 - `test_linking_never_holds_up_the_request()` — 60 links in the request took about 10 s, the UI's request timeout.
@@ -8792,6 +8880,7 @@ SoundCloud playlist sync: findings of the PC test on the real library (2026-11-2
 - `  TestDownloadPlaylistRoute.test_the_jobs_get_a_token_source_and_not_a_token()`
 - `  TestDownloadPlaylistRoute.test_force_has_no_registry_hits()`
 - `  TestDownloadPlaylistRoute.test_rows_the_gate_works_on_are_no_registry_hits()` — Never imported: the gate retries the import (file there) or downloads anew
+- `  TestDownloadPlaylistRoute.test_library_files_are_looked_at_off_the_event_loop()`
 
 ### `tests/test_sc_sync_missing.py`
 
@@ -8831,6 +8920,24 @@ SoundCloud sync: which tracks are missing, all likes, and the true reason of a f
 - `  TestMerge.test_failed_fetch_changes_nothing()`
 - `  TestMerge.test_failed_reread_keeps_the_originals()` — No match in either source: an empty "required" set used to pass the check.
 - `  TestMerge.test_good_merge_still_deletes_the_originals()`
+
+### `tests/test_sc_task_list_limit.py`
+
+The list of SoundCloud download tasks stays bounded and is safe to read without the lock.
+
+- `Clock` — Stands in for ``time`` in the downloader: one second per look.
+- `  Clock.time()`
+- `clock()`
+- `test_600_finished_and_3_running_leave_the_newest_500_and_the_running()`
+- `test_newest_goes_by_the_end_not_by_the_start()`
+- `test_running_tasks_are_never_dropped()`
+- `test_a_task_that_just_ended_stays_when_the_clock_was_set_back()`
+- `test_an_update_of_a_dropped_task_does_not_bring_it_back()`
+- `test_every_end_state_counts_as_finished()`
+- `test_end_states_are_those_of_the_page()`
+- `test_a_snapshot_does_not_change_afterwards()`
+- `test_the_same_stage_twice_is_one_history_entry()`
+- `test_the_list_can_be_serialised_while_a_worker_changes_it()` — As the route does it: no lock.
 
 ### `tests/test_security_compare.py`
 
@@ -9564,6 +9671,9 @@ A cached per-thread SQLite connection belongs to the file it was opened on.
 - `worker()` — One thread that lives for the whole test, like a pooled request worker.
 - `test_a_surviving_thread_follows_the_database_path()`
 - `test_an_unchanged_path_keeps_the_connection()`
+- `test_each_new_file_has_its_tables_before_the_first_use()` — Two surviving threads, one path change, and back.
+- `test_an_open_store_follows_lms_data_dir_without_touching_the_folder()`
+- `test_threads_that_open_a_new_file_together_all_get_it()` — SQLite does not wait for the lock of the first switch to WAL: one thread at a time.
 
 ### `tests/test_timeline_render.py`
 

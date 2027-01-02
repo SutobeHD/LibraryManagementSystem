@@ -62,7 +62,7 @@ def _close_thread_conn() -> None:
 def store(tmp_path, monkeypatch):
     db_file = tmp_path / "artists.db"
     monkeypatch.setattr(schema, "_db_path", lambda: db_file)
-    monkeypatch.setattr(schema, "_initialised", False)
+    monkeypatch.setattr(schema, "_ready", set())
     _close_thread_conn()
     schema.init_db()
     yield schema

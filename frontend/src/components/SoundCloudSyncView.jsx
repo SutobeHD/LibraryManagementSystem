@@ -361,6 +361,8 @@ const SoundCloudSyncView = () => {
 
     useEffect(() => {
         fetchPlaylists();
+        // A login here or through the account chip of the workspace bar
+        window.addEventListener('sc:auth-changed', fetchPlaylists);
         // Load SC settings (folder picker)
         api.get('/api/soundcloud/settings')
             .then((r) => setScSettings(r.data))
@@ -375,6 +377,7 @@ const SoundCloudSyncView = () => {
         }
 
         return () => {
+            window.removeEventListener('sc:auth-changed', fetchPlaylists);
             if (unlistenPromise) unlistenPromise.then((f) => f());
         };
     }, [fetchPlaylists]);
@@ -384,6 +387,7 @@ const SoundCloudSyncView = () => {
         isBusy.current = true;
         setIsLoggingIn(true);
         setLoginMessage('Initializing secure login...');
+        let signedIn = false;
         try {
             // Criterion 1 & 4: scLogin() is desktop-only and picks the
             // consent surface from sc_auth_mode (in-app window by default).
@@ -395,9 +399,7 @@ const SoundCloudSyncView = () => {
             await api.post('/api/soundcloud/auth-token', scAuthTokenBody(tokens));
             toast.success('SoundCloud Login erfolgreich!');
             setAuthRequired(false);
-            // Tell the workspace-bar account chip to re-pull /me.
-            window.dispatchEvent(new CustomEvent('sc:auth-changed'));
-            await fetchPlaylists();
+            signedIn = true;
         } catch (e) {
             const errStr = String(e);
             // Criterion 4: Detect Tauri-unavailability specifically — don't leak raw TypeErrors
@@ -416,6 +418,8 @@ const SoundCloudSyncView = () => {
             setLoginMessage('');
             isBusy.current = false;
         }
+        // For the account chip and the listener above, which does nothing while isBusy is set.
+        if (signedIn) window.dispatchEvent(new CustomEvent('sc:auth-changed'));
     };
 
     const toggleSelect = (id) => {

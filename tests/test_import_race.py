@@ -21,6 +21,7 @@ from typing import Any
 
 import httpx
 import pytest
+from fastapi import BackgroundTasks
 
 from app import database, import_tracker, main, rekordbox_bridge, services
 from app.analysis_db_writer import AnalysisDBWriter
@@ -239,7 +240,7 @@ def _format_swap_scope(lib: SimpleNamespace) -> None:
 REQUESTS: dict[str, Callable[[SimpleNamespace], Any]] = {
     "audio path": lambda lib: main.validate_audio_path(str(lib.song)),
     "insights lost": lambda lib: main.get_lost_tracks(),
-    "insights low quality": lambda lib: main.get_low_quality_tracks(),
+    "insights low quality": lambda lib: main.get_low_quality_tracks(BackgroundTasks()),
     "format swap scope": _format_swap_scope,
     "analyze status": lambda lib: main.get_analyze_capabilities(),
     "duplicates": lambda lib: services.LibraryTools.find_duplicates(),
