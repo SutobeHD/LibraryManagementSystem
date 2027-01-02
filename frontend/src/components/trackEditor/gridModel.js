@@ -85,6 +85,9 @@ const isSound = (b) =>
 
 const stepOf = (beat) => MS_X100 / beat.bpm_x100;
 
+/** How far `y` is from one step behind `x`. */
+const missOf = (x, y) => Math.abs(y.time_ms - x.time_ms - stepOf(x));
+
 /** Whether `beats` holds a whole bar in even steps from entry `from` on: no stray beats. */
 function hasBar(beats, from) {
     let run = 1;
@@ -103,11 +106,23 @@ function offsFromNext(rival, b, next) {
 }
 
 /**
+ * Whether `next` goes on from `last`, the last beat kept, and not from `b`, which goes back
+ * behind it: then `b` is the stray. Unless `b` follows the beat `before` both more closely
+ * (1 ms: stored times are rounded).
+ */
+function goesOn(last, b, next, before) {
+    const miss = missOf(last, next);
+    if (miss > stepOf(last) / 2 || missOf(b, next) <= stepOf(b) / 2) return false;
+    return !before || miss + 1 < missOf(before, b);
+}
+
+/**
  * Rekordbox may store beats the server only takes unchanged: they stay out of an edit. Where
  * the time goes back, either the new beat or those it goes back behind are strays. A whole
- * bar among those is a grid, and the new beat starts a second one. Else the beat closer to
- * where its neighbour puts it stays: the beat before them, or one of the next two at the start
- * and where neither fits the beat before (a hole, a beat with a wrong time).
+ * bar among those is a grid, and the new beat starts a second one. Where the beat after the
+ * new one goes on from those, they stay as well. Else the beat closer to where its neighbour
+ * puts it stays: the beat before them, or one of the next two at the start and where neither
+ * fits the beat before (a hole, a beat with a wrong time).
  */
 function sound(beats) {
     const good = beats.filter(isSound);
@@ -118,9 +133,9 @@ function sound(beats) {
         if (rival) {
             if (hasBar(out, at)) continue;
             const before = out[at - 1];
-            let offs =
-                before &&
-                [rival, b].map((x) => Math.abs(x.time_ms - before.time_ms - stepOf(before)));
+            const next = good[i + 1];
+            if (next && goesOn(out.at(-1), b, next, before)) continue;
+            let offs = before && [rival, b].map((x) => missOf(before, x));
             if (!offs || Math.min(...offs) > stepOf(b) / 2) {
                 offs = offsFromNext(rival, b, good.slice(i + 1, i + 3));
             }

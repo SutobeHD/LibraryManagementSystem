@@ -316,6 +316,26 @@ test('grid: a beat with a wrong time or a stray before a hole takes no good beat
     }
 });
 
+test('grid: a stray behind a hole takes none of the good beats around it', () => {
+    const beat = (time_ms) => ({ time_ms, bpm_x100: 12000, beat: 1 });
+    for (const [stray, ...list] of [
+        // About one beat after the last one before the hole; 3, 2 and 1 good beats behind it.
+        [11_874, 11_005, 11_505, 13_005, 13_505, 14_005, 11_874, 14_505, 15_005],
+        [4724, 3505, 4005, 5005, 5505, 6005, 4724, 6505],
+        [11_874, 11_005, 11_505, 13_005, 13_505, 11_874, 14_005, 14_505],
+        [11_874, 11_005, 11_505, 13_005, 11_874, 13_505, 14_005],
+        // About one beat before the first one behind the hole: the beat after it is good.
+        [3485, 505, 1005, 3485, 1505, 4005, 4505],
+        // Exactly one beat before it.
+        [3505, 505, 1005, 3505, 1505, 4005, 4505],
+    ]) {
+        const odd = list.map(beat);
+        const good = list.filter((ms) => ms !== stray).map((ms) => ms + 10);
+        assert.deepEqual(times(shiftGrid(odd, 10, END).items), good, `${list}`);
+        assert.equal(shiftGrid(shiftGrid(odd, 10, END).items, -10, END).items, odd);
+    }
+});
+
 test('grid: a beat that goes back far never takes a whole bar with it', () => {
     // A hole in the grid, then an early beat; a second grid in time with the first.
     const hole = [...GRID, ...even(120, 20_005, 8)];
