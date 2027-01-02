@@ -22,7 +22,7 @@ app downloaded, keyed by its SoundCloud id. The contracts under test:
   ``title``), which survive the apply on the task.
 
 No real library, no file, no network: the ``db`` facade is a recording stub, the tag
-writer is a probe, the registry a throwaway file, the downloader a fresh instance.
+writer is a probe (but for the cover test), the registry a throwaway file, the downloader a fresh instance.
 """
 
 from __future__ import annotations
@@ -30,12 +30,15 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import wave
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 import requests
+from mutagen.id3 import ID3
 
 from app import auth, database, download_registry, main
 from app import soundcloud_downloader as sdl
@@ -51,7 +54,8 @@ BOYS = "Boys Noize"
 STARTER = "Starter"
 TRACK_PATH = "/music/SoundCloud/Boysnoize Records - Boys Noize - Starter.mp3"
 ARTWORK_PATH = "/covers/starter.jpg"
-COVER = b"\xff\xd8cover-bytes"
+PNG_HEAD = b"\x89PNG\r\n\x1a\n"
+REAL_WRITE_TAGS = main.audio_tags.write_tags  # the ``tags`` fixture replaces it
 TASK_ID = f"sc_{SC_ID}_1700000000"
 OTHER_TASK_ID = "sc_42_1700000001"
 
@@ -116,22 +120,17 @@ class FakeLibrary:
 
 
 class TagProbe:
-    """``audio_tags.write_tags`` / ``load_artwork`` without a file."""
+    """``audio_tags.write_tags`` without a file."""
 
     def __init__(self) -> None:
         self.result: bool | Exception = True
         self.calls: list[tuple[str, dict[str, Any], bytes | None]] = []
-        self.artwork_reads: list[str] = []
 
     def write_tags(self, path: Any, updates: dict[str, Any], artwork: bytes | None = None) -> bool:
         self.calls.append((str(path), dict(updates), artwork))
         if isinstance(self.result, Exception):
             raise self.result
         return self.result
-
-    def load_artwork(self, image_path: Any) -> bytes | None:
-        self.artwork_reads.append(str(image_path))
-        return COVER
 
 
 # ---------------------------------------------------------------------------
@@ -226,7 +225,6 @@ def library(monkeypatch: pytest.MonkeyPatch, lock: LockProbe) -> FakeLibrary:
 def tags(monkeypatch: pytest.MonkeyPatch) -> TagProbe:
     probe = TagProbe()
     monkeypatch.setattr(main.audio_tags, "write_tags", probe.write_tags)
-    monkeypatch.setattr(main.audio_tags, "load_artwork", probe.load_artwork)
     return probe
 
 
@@ -464,9 +462,8 @@ def test_applying_the_suggestion_moves_library_tags_registry_and_task(
     }
     # One master.db write, the changed fields only, inside db_lock().
     assert library.writes == [([LOCAL_ID], {"Artist": BOYS, "Title": STARTER}, True)]
-    # The file follows, cover kept.
-    assert tags.calls == [(TRACK_PATH, {"Artist": BOYS, "Title": STARTER}, COVER)]
-    assert tags.artwork_reads == [ARTWORK_PATH]
+    # The file follows; no cover is passed, so the one in the file stays.
+    assert tags.calls == [(TRACK_PATH, {"Artist": BOYS, "Title": STARTER}, None)]
     assert _registry_names() == (BOYS, STARTER)
     task = downloader.tasks[TASK_ID]
     assert (task["artist"], task["title"]) == (BOYS, STARTER)
@@ -498,7 +495,7 @@ def test_only_the_field_that_differs_reaches_the_library(
     assert res.json()["fields"] == ["Artist"]
     assert library.writes == [([LOCAL_ID], {"Artist": BOYS}, True)]
     # The file may still carry the old Title: it always gets both names.
-    assert tags.calls == [(TRACK_PATH, {"Artist": BOYS, "Title": STARTER}, COVER)]
+    assert tags.calls == [(TRACK_PATH, {"Artist": BOYS, "Title": STARTER}, None)]
     assert _registry_names() == (BOYS, STARTER)
 
 
@@ -539,7 +536,7 @@ def test_names_the_track_already_has_leave_the_library_but_settle_the_card(
     assert library.writes == []
     assert library.refreshes == 0
     # The file is not compared — it is (re)written, which is what makes a retry a repair.
-    assert tags.calls == [(TRACK_PATH, {"Artist": RAW_ARTIST, "Title": RAW_TITLE}, COVER)]
+    assert tags.calls == [(TRACK_PATH, {"Artist": RAW_ARTIST, "Title": RAW_TITLE}, None)]
     assert _registry_names() == (RAW_ARTIST, RAW_TITLE)
     assert downloader.tasks[TASK_ID]["recognition"]["applied"] == {
         "artist": RAW_ARTIST,
@@ -611,7 +608,6 @@ def test_with_tag_writing_off_the_file_is_left_alone(
     assert res.status_code == 200
     assert res.json()["file_tags"] == "skipped"
     assert tags.calls == []
-    assert tags.artwork_reads == []
     assert library.writes == [([LOCAL_ID], {"Artist": BOYS, "Title": STARTER}, True)]
     assert _registry_names() == (BOYS, STARTER)
     assert downloader.tasks[TASK_ID]["recognition"]["applied"] == {"artist": BOYS, "title": STARTER}
@@ -668,7 +664,7 @@ def test_calling_again_repairs_a_failed_tag_write(
     assert retry.json()["fields"] == []
     assert retry.json()["file_tags"] == "written"
     assert len(library.writes) == 1, "the retry must not write the library again"
-    assert tags.calls[-1] == (TRACK_PATH, {"Artist": BOYS, "Title": STARTER}, COVER)
+    assert tags.calls[-1] == (TRACK_PATH, {"Artist": BOYS, "Title": STARTER}, None)
 
 
 def test_a_retry_whose_tag_write_fails_again_is_still_partial(
@@ -697,15 +693,43 @@ def test_with_tag_writing_off_no_change_stays_no_change(
     assert tags.calls == []
 
 
-def test_a_track_without_a_cover_is_tagged_without_one(
-    library: FakeLibrary, tags: TagProbe, auth_token: dict[str, str]
-) -> None:
-    _downloaded()
-    del library.tracks[LOCAL_ID]["Artwork"]
+def _audio_file(path: Path, cover: bytes | None) -> Path:
+    """A short silent WAV or MP3 with this embedded cover."""
+    if path.suffix == ".wav":
+        with wave.open(str(path), "wb") as out:
+            out.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+            out.writeframes(b"\0\0" * 441)
+    else:
+        frame = b"\xff\xfb\x90\x00" + b"\0" * 413  # MPEG-1 Layer III, 128 kbps, 44.1 kHz
+        path.write_bytes(frame * 8)
+        ID3().save(str(path))
+    assert REAL_WRITE_TAGS(path, {"Artist": RAW_ARTIST}, artwork=cover, backup=False)
+    return path
 
-    assert _names(headers=auth_token).status_code == 200
-    assert tags.artwork_reads == []
-    assert tags.calls == [(TRACK_PATH, {"Artist": BOYS, "Title": STARTER}, None)]
+
+@pytest.mark.parametrize("embedded", [PNG_HEAD + b"set later", None], ids=["newer", "none"])
+@pytest.mark.parametrize("suffix", [".wav", ".mp3"])
+def test_the_cover_in_the_file_stays_whatever_cover_the_library_has(
+    library: FakeLibrary,
+    auth_token: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    suffix: str,
+    embedded: bytes | None,
+) -> None:
+    """The library cover is the one saved at import; the file's may be newer since."""
+    monkeypatch.setattr(main.audio_tags, "write_tags", REAL_WRITE_TAGS)
+    audio = _audio_file(tmp_path / f"a{suffix}", embedded)
+    saved = tmp_path / "saved-at-import.jpg"
+    saved.write_bytes(PNG_HEAD + b"old")
+    library.tracks[LOCAL_ID].update(path=str(audio), Artwork=str(saved))
+    _downloaded()
+
+    res = _names(headers=auth_token)
+
+    assert (res.status_code, res.json()["file_tags"]) == (200, "written")
+    assert main.audio_tags.read_tags(audio)["artist"] == BOYS
+    assert main.audio_tags.read_artwork(audio) == embedded
 
 
 @pytest.mark.parametrize(
@@ -751,7 +775,7 @@ def test_undo_puts_the_downloaded_names_back_everywhere(
         RAW_ARTIST,
         RAW_TITLE,
     )
-    assert tags.calls[-1] == (TRACK_PATH, {"Artist": RAW_ARTIST, "Title": RAW_TITLE}, COVER)
+    assert tags.calls[-1] == (TRACK_PATH, {"Artist": RAW_ARTIST, "Title": RAW_TITLE}, None)
     assert _registry_names() == (RAW_ARTIST, RAW_TITLE)
     task = downloader.tasks[TASK_ID]
     assert (task["artist"], task["title"]) == (RAW_ARTIST, RAW_TITLE)

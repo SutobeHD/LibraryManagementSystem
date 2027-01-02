@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 from mutagen.id3 import APIC, ID3
 
-from app import audio_tags, library_artwork, services
+from app import library_artwork, services
 from app.live_database import LiveRekordboxDB
 
 REKORDBOX_COVER = "/PIONEER/Artwork/0ab/12345-abcd/artwork.jpg"
@@ -253,7 +253,7 @@ def test_unusable_picture_means_no_cover(
 def test_broken_picture_is_refused_where_it_is_used(
     covers: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Loading the library opens no picture; app, stick and tag writing each look."""
+    """Loading the library opens no picture; app and stick each look."""
     audio = _mp3(tmp_path / "a.mp3", _png(1))
     tid = _import(_start(), audio, monkeypatch)
     (picture,) = covers.iterdir()
@@ -263,7 +263,6 @@ def test_broken_picture_is_refused_where_it_is_used(
         library_artwork.resolve_artwork_path(path)  # GET /api/artwork
     assert err.value.status == 404
     assert library_artwork.library_artwork_file(path) is None  # stick: the embedded cover
-    assert audio_tags.load_artwork(path) is None  # tag writing: keeps the embedded cover
 
 
 def test_older_pictures_stay_on_disk_unused(covers: Path) -> None:

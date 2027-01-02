@@ -6,3 +6,6 @@
     before this version stay without the cover.
   - Fixed: two files of the same name imported in the same second could end up
     with the same cover.
+  - Fixed: applying a suggested name to a SoundCloud download put the cover saved
+    at import back into the audio file, over a newer one set since. The pictures
+    in the file now stay as they are.

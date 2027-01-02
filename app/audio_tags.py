@@ -35,7 +35,6 @@ from typing import Any
 import mutagen
 
 from app import tag_backups
-from app.library_artwork import is_image_data
 
 logger = logging.getLogger("AUDIO_TAGS")
 
@@ -531,24 +530,6 @@ def read_artwork(path: str | Path) -> bytes | None:
     if covers:
         return bytes(covers[0])
     return None
-
-
-def load_artwork(image_path: str | Path) -> bytes | None:
-    """Read an artwork file from disk into bytes, or None on any failure."""
-    if not image_path:
-        return None
-    p = Path(image_path)
-    if not p.is_file():
-        return None
-    try:
-        data = p.read_bytes()
-    except Exception as exc:
-        logger.warning("Could not load artwork %s: %s", image_path, exc)
-        return None
-    if not is_image_data(data):  # would replace the good cover inside the audio file
-        logger.warning("Artwork %s is not an image", image_path)
-        return None
-    return data
 
 
 # Tag-key candidates per format. Mutagen's auto-detected `File` exposes raw
