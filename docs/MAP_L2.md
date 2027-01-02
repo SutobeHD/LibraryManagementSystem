@@ -6528,8 +6528,7 @@ scripts/ci_test_parts.py: the CI parts hold every test file exactly once.
 - `test_every_file_in_the_table_exists()`
 - `test_the_ci_matrix_counts_from_one_without_a_gap()`
 - `test_the_slowest_ci_part_is_near_the_average_or_a_single_file()`
-- `test_every_ci_part_stays_well_below_the_limit_of_the_job()` — 15 minutes minus one of setup; a slow runner takes 1.4 times as long as another.
-- `test_no_test_file_fills_a_ci_part_alone()` — More parts cannot make such a file faster.
+- `test_every_ci_part_stays_well_below_the_limit_of_the_job()` — At most 11 minutes: 7 x 1.4 (a slow runner) and about one minute of setup.
 - `test_a_part_prints_its_files_and_beside_them_the_expected_time()`
 - `test_a_lost_and_a_doubled_test_are_named()`
 - `test_check_fails_when_a_part_misses_a_file()`

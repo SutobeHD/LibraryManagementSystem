@@ -27,7 +27,8 @@ ROOT = Path(__file__).resolve().parent.parent
 # (908fdb0d, 7281 tests, 2382 s). Method: the log of each Python job
 # (`gh api repos/<repo>/actions/jobs/<job id>/logs`) has a timestamp per line; the time from
 # one test line to the next, summed per file. Runners differ: the same tests of
-# test_usb_same_name.py took 471 s there and 644 s in run 53212537114 two hours earlier.
+# test_usb_same_name.py took 471 s there and 644 s in run 53212537114 two hours earlier;
+# the parts of run 53226220093 took 0.8 to 1.3 times what this table says.
 # The USB files are slow because each sync opens exportLibrary.db about six times, and
 # SQLCipher derives its key anew each time (0.3 s). Split such a file before it grows further.
 SECONDS: dict[str, int] = {
