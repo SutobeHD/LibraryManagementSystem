@@ -168,7 +168,7 @@ def _neutral_library_config(monkeypatch):
 def store(tmp_path, monkeypatch):
     """Throwaway sidecar DB; never the user's real ``artists.db``."""
     monkeypatch.setattr(schema, "_db_path", lambda: tmp_path / "artists.db")
-    monkeypatch.setattr(schema, "_initialised", False)
+    monkeypatch.setattr(schema, "_ready", set())
     _close_thread_conn()
     schema.init_db()
     yield schema

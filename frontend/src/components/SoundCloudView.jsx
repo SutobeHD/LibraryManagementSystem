@@ -52,15 +52,15 @@ const SoundCloudView = () => {
     useEffect(() => {
         // Local-only auth probe — pure keyring lookup, no SC round-trip, no
         // sc:auth-expired interceptor noise on mount.
-        api.get('/api/soundcloud/auth-status')
-            .then((res) => {
-                setHasToken(Boolean(res.data?.data?.authenticated));
-                setRenews(Boolean(res.data?.data?.refreshable));
-            })
-            .catch(() => {
-                setHasToken(false);
-                setRenews(false);
-            });
+        const readAuthStatus = async () => {
+            const res = await api.get('/api/soundcloud/auth-status');
+            setHasToken(Boolean(res.data?.data?.authenticated));
+            setRenews(Boolean(res.data?.data?.refreshable));
+        };
+        readAuthStatus().catch(() => {
+            setHasToken(false);
+            setRenews(false);
+        });
 
         // Listen to native auth events (only available in Tauri desktop context)
         let unlisten = null;
@@ -77,11 +77,20 @@ const SoundCloudView = () => {
             setRenews(false);
             setLoginMessage('');
         };
+        // A login here or through the account chip of the workspace bar
+        const onAuthChanged = () => {
+            setHasToken(true);
+            readAuthStatus().catch((err) =>
+                console.error('[SoundCloudView] auth status after login failed', err)
+            );
+        };
         window.addEventListener('sc:auth-expired', onAuthExpired);
+        window.addEventListener('sc:auth-changed', onAuthChanged);
 
         return () => {
             if (unlisten) unlisten.then((f) => f());
             window.removeEventListener('sc:auth-expired', onAuthExpired);
+            window.removeEventListener('sc:auth-changed', onAuthChanged);
         };
     }, []);
 

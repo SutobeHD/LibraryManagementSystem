@@ -32,12 +32,16 @@ class DataDirError(RuntimeError):
 
 
 @lru_cache(maxsize=8)
-def _check_writable(path: Path) -> None:
-    """Create and remove a file in ``path``; ``OSError`` when that fails. Once per folder.
+def _make_usable(path: Path) -> None:
+    """Create ``path`` and prove it with a file in it; ``OSError`` when that fails.
+
+    Once per folder: the stores ask for their path on every call. A folder deleted later
+    comes back with the next file, whose writer creates the parent folders.
 
     ``mkdir`` alone is no proof: Windows strips a trailing space from the last part, so
     ``C:\\x `` "exists" while every file below it is not found.
     """
+    path.mkdir(parents=True, exist_ok=True)
     probe = path / f".write-test-{uuid.uuid4().hex}"
     probe.touch(exist_ok=False)
     probe.unlink()
@@ -52,8 +56,7 @@ def _override() -> Path | None:
     if not path.is_absolute():
         raise DataDirError(f"{ENV_DATA_DIR} must be an absolute path, got {raw!r}")
     try:
-        path.mkdir(parents=True, exist_ok=True)
-        _check_writable(path)
+        _make_usable(path)
     except (OSError, ValueError) as exc:
         raise DataDirError(f"{ENV_DATA_DIR}={raw!r} is not a usable folder: {exc}") from exc
     return path

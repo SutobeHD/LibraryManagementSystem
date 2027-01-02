@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import ReactDOM from 'react-dom';
 import { X, Check, AlertTriangle } from 'lucide-react';
-import { dialogKeyAction, tabTarget } from '../utils/dialogKeys';
+import { useDialogFocus } from '../utils/dialogFocus';
 
 // Module-level subscriber registry so a single mounted <ConfirmModalRoot />
 // instance fields every confirmModal() call from anywhere in the app.
@@ -85,26 +85,11 @@ const ConfirmDialog = ({ request, onDone }) => {
         onDone();
     }, [request, onDone]);
 
-    useEffect(() => {
-        const onKey = (e) => {
-            if (e.key === 'Tab') {
-                const next = tabTarget(dialogRef.current, document.activeElement, e.shiftKey);
-                if (next) {
-                    e.preventDefault();
-                    next.focus();
-                }
-                return;
-            }
-            const action = dialogKeyAction(e, dialogRef.current, request.defaultButton);
-            if (!action) return;
-            e.stopPropagation();
-            if (action === 'block') e.preventDefault();
-            else if (action === 'cancel') handleCancel();
-            else handleConfirm();
-        };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [request, handleCancel, handleConfirm]);
+    useDialogFocus(dialogRef, {
+        onConfirm: handleConfirm,
+        onCancel: handleCancel,
+        defaultButton: request.defaultButton,
+    });
 
     // Autofocus the default button so Enter / Space work without tabbing. Only when the
     // dialog opens: a changed radio choice must keep the focus on the radio list.

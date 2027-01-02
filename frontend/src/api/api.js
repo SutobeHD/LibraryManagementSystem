@@ -211,7 +211,7 @@ export function scAuthTokenBody(tokens) {
 // Pattern: queue all 401-waiting requests, drain them after one refresh.
 let _isRefreshing = false; // true while a refresh is in flight
 let _refreshSubscribers = []; // resolve/reject callbacks queued during refresh
-let _refreshFailCount = 0; // consecutive refresh failures
+let _refreshFailCount = 0; // consecutive SC_EXPIRED verdicts, 0 again after a login
 const MAX_REFRESH_FAILS = 2; // stop trying after this many failures
 
 /** Add a callback that will be called once the token has been refreshed. */
@@ -228,6 +228,7 @@ function _drainRefreshQueue(newToken, error) {
 // The backend renews the SoundCloud session from the stored refresh token. It is a
 // plain HTTP call, so it also works in browser-dev, where there is no Tauri IPC.
 const SC_REFRESH_URL = '/api/soundcloud/refresh';
+const SC_AUTH_TOKEN_URL = '/api/soundcloud/auth-token'; // every login button posts here
 
 /** Ask the backend to renew the SC session. No token is sent or returned. */
 async function _silentScRefresh() {
@@ -241,12 +242,11 @@ async function _silentScRefresh() {
 
 /** Re-authenticate the SoundCloud session.
  *
- *  Silent backend refresh first; `classifyRefreshError` decides what a failure meant
- *  and only `SC_EXPIRED` runs the interactive Tauri login. Resolves with no value —
- *  the token lives in the backend keyring and never reaches the renderer. A rejection
- *  carries the verdict on `_refreshOutcome` (same object the queued subscribers get)
- *  so the interceptor can tell the three outcomes apart without re-classifying: the
- *  re-consent failure below is not an axios error and would classify as transient. */
+ *  Silent backend refresh only: the login window opens on a click on a login button,
+ *  never because a request answered 401. Resolves with no value — the token lives in the
+ *  backend keyring and never reaches the renderer. A rejection carries the verdict of
+ *  `classifyRefreshError` on `_refreshOutcome` (same object the queued subscribers get),
+ *  so the interceptor can tell the three outcomes apart. */
 async function _refreshScToken() {
     // EC15: Only one refresh in flight at a time.
     if (_isRefreshing) {
@@ -264,41 +264,17 @@ async function _refreshScToken() {
         await _silentScRefresh();
     } catch (err) {
         const outcome = classifyRefreshError(err);
-        if (outcome !== SC_EXPIRED) {
-            // 503 / network / client timeout, or a require_session 401 from our own
-            // stale SESSION_TOKEN after a sidecar restart. The stored SC login is
-            // intact in every one of those cases, so this is not an auth failure —
-            // deliberately not counted against the refresh-loop guard. Tagging is
-            // object-only: module scope is strict mode, so a primitive rejection
-            // would throw here, and an untagged one reads as transient anyway.
-            if (err && typeof err === 'object') err._refreshOutcome = outcome;
-            _isRefreshing = false;
-            _drainRefreshQueue(null, err);
-            throw err;
-        }
-        try {
-            // Refresh token rejected or absent → the user has to consent again.
-            if (!isTauri) {
-                throw new Error('SoundCloud sign-in is only available in the desktop app.');
-            }
-            const tokens = await scLogin();
-            await api.post('/api/soundcloud/auth-token', scAuthTokenBody(tokens), {
-                _skipAuthRetry: true,
-            });
-        } catch (loginErr) {
-            _refreshFailCount++;
-            _isRefreshing = false;
-            // Only here is the stored login actually gone: the backend answered
-            // auth_expired (keyring already cleared) and re-consent then failed.
-            // `invoke()` can reject with a bare string, so wrap it — the flag has to
-            // survive to the interceptor, and it travels to the queued subscribers
-            // on the same object.
-            const expiredErr =
-                loginErr && typeof loginErr === 'object' ? loginErr : new Error(String(loginErr));
-            expiredErr._refreshOutcome = SC_EXPIRED;
-            _drainRefreshQueue(null, expiredErr);
-            throw expiredErr;
-        }
+        // Only SC_EXPIRED means the stored login is gone (the backend has cleared the
+        // keyring). 503 / network / client timeout, or a require_session 401 from our own
+        // stale SESSION_TOKEN after a sidecar restart leave it intact, so they are
+        // deliberately not counted against the refresh-loop guard.
+        if (outcome === SC_EXPIRED) _refreshFailCount++;
+        // Tagging is object-only: module scope is strict mode, so a primitive rejection
+        // would throw here, and an untagged one reads as transient anyway.
+        if (err && typeof err === 'object') err._refreshOutcome = outcome;
+        _isRefreshing = false;
+        _drainRefreshQueue(null, err);
+        throw err;
     }
     _refreshFailCount = 0;
     _isRefreshing = false;
@@ -337,7 +313,11 @@ const recoverSession = createSessionRecovery({
 // ─── RESPONSE INTERCEPTOR ─────────────────────────────────────────────────────
 api.interceptors.response.use(
     // ── Happy path ──────────────────────────────────────────────────────────
-    (response) => response,
+    (response) => {
+        // A fresh login: its first 401 deserves a refresh of its own.
+        if (response.config.url === SC_AUTH_TOKEN_URL) _refreshFailCount = 0;
+        return response;
+    },
 
     // ── Error path ──────────────────────────────────────────────────────────
     async (error) => {
@@ -383,9 +363,9 @@ api.interceptors.response.use(
             // A SESSION_TOKEN that is still refused here is dead: the running backend
             // has no newer one (recoverSession above asked), so every later 401 would
             // buy the same failed refresh POST plus a log line.
-            // MAX_REFRESH_FAILS does not cover this — it only counts failed
-            // re-consents — so the flag set below is the latch. Escape is the app
-            // restart the toast asks for, or a backend restart (it resets the latch).
+            // MAX_REFRESH_FAILS does not cover this — it only counts SC_EXPIRED — so the
+            // flag set below is the latch. Escape is the app restart the toast asks for,
+            // or a backend restart (it resets the latch).
             if (isAuthBootstrapFailed()) {
                 return Promise.reject(error);
             }

@@ -75,7 +75,8 @@ _WS_RUN = re.compile(r"\s+")
 _local = threading.local()
 _write_lock = threading.Lock()
 _init_lock = threading.Lock()
-_initialised = False
+#: Files this process has migrated. Per file: the data folder can change while it runs.
+_ready: set[Path] = set()
 
 
 def _db_path() -> Path:
@@ -130,6 +131,8 @@ def _connect() -> sqlite3.Connection:
         conn.close()
         _local.conn = None
     path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        _ready.discard(path)  # deleted since it was migrated
     conn = sqlite3.connect(str(path), check_same_thread=False)
     conn.row_factory = sqlite3.Row
     # A new file is switched to WAL once, and SQLite does not wait for that lock: the
@@ -332,16 +335,16 @@ def migrate(conn: sqlite3.Connection) -> int:
 
 
 def _ensure_schema() -> sqlite3.Connection:
-    """Connection whose file is at ``SCHEMA_VERSION``. Migrates once per process."""
-    global _initialised
+    """Connection whose file is at ``SCHEMA_VERSION``. Migrates each file once per process."""
     conn = _connect()
-    if _initialised:
+    path: Path = _local.path
+    if path in _ready:
         return conn
     with _init_lock:
-        if not _initialised:
+        if path not in _ready:
             with _write_lock:
                 migrate(conn)
-            _initialised = True
+            _ready.add(path)
     return conn
 
 
@@ -524,6 +527,19 @@ def list_aliases(collection_id: str) -> list[dict[str, Any]]:
         (collection_id,),
     ).fetchall()
     return [dict(r) for r in rows]
+
+
+def aliases_by_collection(kind: str = KIND_ARTIST) -> dict[str, list[str]]:
+    """The aliases of every collection of ``kind``, each list in ``list_aliases`` order."""
+    conn = _ensure_schema()
+    out: dict[str, list[str]] = {}
+    for cid, alias in conn.execute(
+        "SELECT a.collection_id, a.alias FROM aliases a JOIN collections c "
+        "ON c.id = a.collection_id WHERE c.kind = ? ORDER BY a.collection_id, a.alias",
+        (kind,),
+    ):
+        out.setdefault(cid, []).append(alias)
+    return out
 
 
 def resolve_alias(alias: str, kind: str = KIND_ARTIST) -> dict[str, Any] | None:

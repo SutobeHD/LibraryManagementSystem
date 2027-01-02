@@ -381,6 +381,7 @@ artist_store.schema — sidecar DB + migration runner for the Artist Hub (T-3).
 - `add_alias()` — Map a raw library artist string onto a collection.
 - `remove_alias()`
 - `list_aliases()`
+- `aliases_by_collection()` — The aliases of every collection of ``kind``, each list in ``list_aliases`` order.
 - `resolve_alias()` — Collection a raw library artist string belongs to, or None.
 - `set_link()` — Bind a collection to a provider account (SoundCloud today).
 - `get_link()`
@@ -498,7 +499,7 @@ Bearer-token authentication for the FastAPI sidecar.
 
 auth_db — sidecar-local store for per-device paired tokens (Phase-2 auth).
 
-- `init_db()` — Idempotent schema create.
+- `init_db()` — Eager schema create (``_connect`` does it).
 - `create_device()` — Register a freshly-issued device token.
 - `paired_token_valid()` — True iff ``candidate`` matches a non-revoked paired device token.
 - `list_devices()` — All devices (incl.
@@ -2703,6 +2704,10 @@ restoreLibrary — put a restarted backend back into the UI's library mode and X
 - `watchLibraryRestore()` — Call before asking for the library status.
 - `restoreLibrary()` — @param {object} api axios instance @param {object} ui @param {string} ui.mode library mode of the U…
 
+### `frontend/src/api/scLoginOnClick.test.js`
+
+node --test frontend/src/api/scLoginOnClick.test.js The real api.js as the desktop app runs it (fake Tauri IPC, fake axios adapter): a dead…
+
 ### `frontend/src/api/scRefreshClassification.js`
 
 scRefreshClassification — what a failed `POST /api/soundcloud/refresh` means.
@@ -3208,6 +3213,10 @@ useUnsavedGuard — asks before unsaved edits are replaced by another track or p
 - `trackId()`
 - `useUnsavedGuard()` — @param {Object} opts @param {{ current: Object }} opts.stateRef - Latest DAW state @param {boolean}…
 
+### `frontend/src/components/dialogFocusReturn.test.js`
+
+Keyboard and focus of the three dialogs: Tab stays inside, Enter and Escape work from every element, and after closing the focus is back on…
+
 ### `frontend/src/components/downloads/recognitionCopy.js`
 
 Copy for the download recognizer (artist hub T-31): who a downloaded track is by, whether the library knows them, and which names the file …
@@ -3406,6 +3415,10 @@ Item builders for every right-click menu in the app (shared/ContextMenu.jsx rend
 - `importFileMenuItems()` — export function formatConverterFileMenuItems(file, a) { const path = file.source || ''; return norm…
 - `xmlImportMenuItems()` — export function importViewMenuItems({ importing, fileCount }, a) { return normalizeItems([ { id: 'b…
 - `xmlCleanMenuItems()` — XML Cleaner, page or one finding.
+
+### `frontend/src/components/soundCloudLoginViews.test.js`
+
+node --test frontend/src/components/soundCloudLoginViews.test.js A login, also one through the account chip, reaches the open SoundCloud vi…
 
 ### `frontend/src/components/trackEditor/cueMarkers.js`
 
@@ -3825,6 +3838,12 @@ What has to be saved before the app closes.
 
 - `flushBeforeClose()` — export function registerCloseFlush(flush) { flushes.add(flush); return () => flushes.delete(flush);…
 
+### `frontend/src/utils/dialogFocus.js`
+
+Open dialogs, bottom to top: [{ opener }].
+
+- `useDialogFocus()` — const openDialog = () => { const dialog = { opener: returning ?
+
 ### `frontend/src/utils/dialogKeys.js`
 
 What a keydown means while a confirm dialog is open.
@@ -4057,6 +4076,21 @@ Local edits of the track table (rating, colour, BPM/Key) without the DOM: an id 
 ### `frontend/src/utils/rowOverrides.test.js`
 
 rowOverrides: an edit made in the table survives a batch rename / comment of the same row, a reload of the list still drops it.
+
+### `frontend/src/utils/scAccount.js`
+
+The state behind the SoundCloud account chip (main.jsx), apart from React and axios.
+
+- `SC_CHECKING()` — The state behind the SoundCloud account chip (main.jsx), apart from React and axios.
+- `SC_SIGNED_IN()`
+- `SC_SIGNED_OUT()`
+- `SC_LOGIN_EXPIRED()`
+- `SC_UNAVAILABLE()`
+- `createScAccount()` — @param {object} deps @param {() => Promise<object|undefined>} deps.fetchUser - the account, rejects…
+
+### `frontend/src/utils/scAccount.test.js`
+
+node --test frontend/src/utils/scAccount.test.js The chip against the real api.js: frontend/src/api/scLoginOnClick.test.js
 
 ### `frontend/src/utils/scDownloadTask.js`
 
@@ -6044,6 +6078,8 @@ Artist-Hub registry tests (T-4 — app/artist_store/registry.py).
 - `test_browse_without_a_library_or_favourites_is_an_empty_page()`
 - `test_browse_lists_a_favourite_the_library_no_longer_contains()` — Raising artist_view_threshold after favouriting must not orphan the star.
 - `test_browse_writes_nothing()`
+- `test_the_store_index_asks_once_for_all_aliases()` — Every query resolves the data folder; one per collection cost a big store seconds.
+- `test_a_collection_created_between_the_two_reads_is_never_listed_without_aliases()`
 
 ### `tests/test_artist_store_schema.py`
 
@@ -6095,6 +6131,7 @@ Artist-Hub sidecar schema tests (T-3 — app/artist_store/schema.py).
 - `  TestWriteLocking.test_concurrent_writers_do_not_lose_rows()`
 - `  TestWriteLocking.test_a_failed_write_rolls_back_and_frees_the_database()` — A writer that raised must not leave its transaction open on the thread.
 - `test_parallel_first_requests_open_a_new_store()` — The Artists page sends several requests at once; the file does not exist yet.
+- `test_a_surviving_thread_gets_the_tables_of_each_new_file()` — The data folder changes while the process, and its thread, go on.
 
 ### `tests/test_artist_sync.py`
 
@@ -8862,6 +8899,24 @@ SoundCloud sync: which tracks are missing, all likes, and the true reason of a f
 - `  TestMerge.test_failed_reread_keeps_the_originals()` — No match in either source: an empty "required" set used to pass the check.
 - `  TestMerge.test_good_merge_still_deletes_the_originals()`
 
+### `tests/test_sc_task_list_limit.py`
+
+The list of SoundCloud download tasks stays bounded and is safe to read without the lock.
+
+- `Clock` — Stands in for ``time`` in the downloader: one second per look.
+- `  Clock.time()`
+- `clock()`
+- `test_600_finished_and_3_running_leave_the_newest_500_and_the_running()`
+- `test_newest_goes_by_the_end_not_by_the_start()`
+- `test_running_tasks_are_never_dropped()`
+- `test_a_task_that_just_ended_stays_when_the_clock_was_set_back()`
+- `test_an_update_of_a_dropped_task_does_not_bring_it_back()`
+- `test_every_end_state_counts_as_finished()`
+- `test_end_states_are_those_of_the_page()`
+- `test_a_snapshot_does_not_change_afterwards()`
+- `test_the_same_stage_twice_is_one_history_entry()`
+- `test_the_list_can_be_serialised_while_a_worker_changes_it()` — As the route does it: no lock.
+
 ### `tests/test_security_compare.py`
 
 Tests for ``app/security_compare.py::safe_compare``.
@@ -9594,6 +9649,9 @@ A cached per-thread SQLite connection belongs to the file it was opened on.
 - `worker()` — One thread that lives for the whole test, like a pooled request worker.
 - `test_a_surviving_thread_follows_the_database_path()`
 - `test_an_unchanged_path_keeps_the_connection()`
+- `test_each_new_file_has_its_tables_before_the_first_use()` — Two surviving threads, one path change, and back.
+- `test_an_open_store_follows_lms_data_dir_without_touching_the_folder()`
+- `test_threads_that_open_a_new_file_together_all_get_it()` — SQLite does not wait for the lock of the first switch to WAL: one thread at a time.
 
 ### `tests/test_timeline_render.py`
 
