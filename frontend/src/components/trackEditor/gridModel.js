@@ -147,10 +147,18 @@ export function firstBeatAt(beats, ms) {
     const list = sound(beats);
     if (!list.length) return { error: NO_GRID };
     const { index, k } = nearest(list, ms);
+    // A moved grid: count on the one it was made from, so that the beats pushed out of the
+    // track get their number as well and still come back.
+    const origin = origins.get(beats);
+    const all = origin ? sound(origin.full) : list;
+    const by = origin?.by ?? 0;
+    const skip = all.findIndex((b) => b.time_ms + by === list[0].time_ms);
     const places = [0];
-    for (let i = 0; i < list.length - 1; i++) places.push(places[i] + shownFrom(list, i));
-    const one = places[index] + k;
-    const items = list.map((b, i) => ({ ...b, beat: countOn(1, places[i] - one) }));
+    for (let i = 0; i < all.length - 1; i++) places.push(places[i] + shownFrom(all, i));
+    const one = places[skip + index] + k;
+    const full = all.map((b, i) => ({ ...b, beat: countOn(1, places[i] - one) }));
+    const items = list.map((b, i) => ({ ...b, beat: full[skip + i].beat }));
+    if (origin) origins.set(items, { full, by });
     return { items: sameGrid(items, beats) ? beats : items };
 }
 

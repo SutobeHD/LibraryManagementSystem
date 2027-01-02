@@ -111,6 +111,37 @@ test('grid: "this beat is 1" counts in fours both ways and keeps the times', () 
     assert.equal(one.map((b) => b.beat).join(''), '41234123412'.slice(0, one.length));
 });
 
+test('grid: "this beat is 1" keeps the beats a shift pushed out', () => {
+    for (const [ms, endMs, left] of [
+        [-10, END, 15],
+        [-600, END, 14],
+        [1000, 7600, 14],
+    ]) {
+        const moved = shiftGrid(GRID, ms, endMs).items;
+        assert.equal(moved.length, left);
+        const one = firstBeatAt(moved, 2005 + ms).items;
+        assert.deepEqual(times(one), times(moved));
+        assert.equal(one.find((b) => b.time_ms === 2005 + ms).beat, 1);
+        // 2005 ms was a 1 already: now the beat before it.
+        const other = firstBeatAt(one, 1505 + ms).items;
+        assert.equal(other.find((b) => b.time_ms === 1505 + ms).beat, 1);
+        const back = shiftGrid(other, -ms, endMs).items;
+        assert.deepEqual(times(back), times(GRID));
+        assert.equal(counts(back), '2341234123412341');
+        // Half of the way back, too: in one piece or in two it is the same grid.
+        const half = shiftGrid(other, -ms / 2, endMs).items;
+        assert.deepEqual(shiftGrid(half, -ms / 2, endMs).items, back);
+    }
+    // The beat next to 0 is the one shown, not the nearer one that is out.
+    const out = firstBeatAt(shiftGrid(GRID, -10, END).items, 0).items;
+    assert.deepEqual(out[0], { time_ms: 495, bpm_x100: 12000, beat: 1 });
+    assert.equal(counts(shiftGrid(out, 10, END).items), '4123412341234123');
+    // Beats only Rekordbox may keep do not come back with an edit in between.
+    const odd = [{ time_ms: 5, bpm_x100: 0, beat: 1 }, ...GRID.slice(1)];
+    const edited = firstBeatAt(shiftGrid(odd, -600, END).items, 405).items;
+    assert.deepEqual(times(shiftGrid(edited, 600, END).items), times(GRID.slice(1)));
+});
+
 test('grid: another tempo turns around the beat at the playhead', () => {
     const { items } = setGridBpm(GRID, 12500, 2000, 8000);
     const kept = items.find((b) => b.time_ms === 2005);
